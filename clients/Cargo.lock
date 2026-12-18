@@ -385,6 +385,82 @@ dependencies = [
 ]
 
 [[package]]
+name = "eddy-brain-rs"
+version = "0.3.0"
+dependencies = [
+ "eddy-gate",
+ "eddy-lines",
+ "serde_json",
+]
+
+[[package]]
+name = "eddy-client-core"
+version = "0.3.0"
+dependencies = [
+ "eddy-protocol",
+ "getrandom",
+ "serde",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
+name = "eddy-gate"
+version = "0.3.0"
+dependencies = [
+ "eddy-lines",
+ "eddy-pycompat",
+ "fancy-regex",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "eddy-lines"
+version = "0.3.0"
+dependencies = [
+ "eddy-pycompat",
+ "serde_json",
+]
+
+[[package]]
+name = "eddy-linux"
+version = "0.3.0"
+dependencies = [
+ "eddy-client-core",
+ "jpeg-encoder",
+ "pipewire",
+ "serde",
+ "serde_json",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
+name = "eddy-protocol"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "eddy-pycompat"
+version = "0.3.0"
+dependencies = [
+ "fancy-regex",
+]
+
+[[package]]
+name = "eddy-windows"
+version = "0.3.0"
+dependencies = [
+ "eddy-client-core",
+ "windows",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -475,73 +551,6 @@ name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
-
-[[package]]
-name = "freefall-client-core"
-version = "0.3.0"
-dependencies = [
- "freefall-protocol",
- "getrandom",
- "serde",
- "serde_json",
- "tungstenite",
-]
-
-[[package]]
-name = "freefall-gate"
-version = "0.3.0"
-dependencies = [
- "fancy-regex",
- "freefall-lines",
- "freefall-pycompat",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "freefall-lines"
-version = "0.3.0"
-dependencies = [
- "freefall-pycompat",
- "serde_json",
-]
-
-[[package]]
-name = "freefall-linux"
-version = "0.3.0"
-dependencies = [
- "freefall-client-core",
- "jpeg-encoder",
- "pipewire",
- "serde",
- "serde_json",
- "x11rb",
- "zbus",
-]
-
-[[package]]
-name = "freefall-protocol"
-version = "0.3.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "freefall-pycompat"
-version = "0.3.0"
-dependencies = [
- "fancy-regex",
-]
-
-[[package]]
-name = "freefall-windows"
-version = "0.3.0"
-dependencies = [
- "freefall-client-core",
- "windows",
-]
 
 [[package]]
 name = "futures-core"

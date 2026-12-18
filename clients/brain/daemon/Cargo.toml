@@ -1,0 +1,17 @@
+[package]
+name = "eddy-brain-rs"
+description = "Rust brain sidecar: streamed line parsing and safety-gate rules over JSONL stdio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "eddy-brain-rs"
+path = "src/main.rs"
+
+[dependencies]
+eddy-gate.workspace = true
+eddy-lines.workspace = true
+serde_json.workspace = true
