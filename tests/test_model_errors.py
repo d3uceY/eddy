@@ -8,13 +8,13 @@ import json
 import httpx
 import pytest
 
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.providers import _http, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.redact import error_text
-from freefall.server.session import failure_message
-from freefall.types import Frame
+from eddy.brain import RunResult
+from eddy.config import Config
+from eddy.providers import _http, get_provider
+from eddy.providers.base import Message, ProviderError
+from eddy.redact import error_text
+from eddy.server.session import failure_message
+from eddy.types import Frame
 
 import test_brain
 

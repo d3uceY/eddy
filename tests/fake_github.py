@@ -23,13 +23,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from freefall.update import FEED_REPO as REPO  # the one place the feed repo is named
+from eddy.update import FEED_REPO as REPO  # the one place the feed repo is named
 
-MANIFEST = "freefall-update.json"
+MANIFEST = "eddy-update.json"
 NAMES = {
-    "macos-arm64": "Freefall-macOS.dmg",
-    "windows-x64": "Freefall-windows-x64.msi",
-    "linux-x86_64": "Freefall-linux-x86_64.AppImage",
+    "macos-arm64": "Eddy-macOS.dmg",
+    "windows-x64": "Eddy-windows-x64.msi",
+    "linux-x86_64": "Eddy-linux-x86_64.AppImage",
 }
 
 

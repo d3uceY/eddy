@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from freefall.commands import Command, element_dialog, parse_line
-from freefall.elements import parse_table
-from freefall.safety.gate import SafetyGate
-from freefall.tasks.routines import Step
+from eddy.commands import Command, element_dialog, parse_line
+from eddy.elements import parse_table
+from eddy.safety.gate import SafetyGate
+from eddy.tasks.routines import Step
 
 from test_gate_bypasses import run
 
