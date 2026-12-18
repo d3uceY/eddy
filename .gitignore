@@ -15,3 +15,10 @@ build/
 dist/
 .pytest_cache/
 *.sqlite
+# Windows Wails port: the built React assets and Wails window assets are
+# source inputs (Go embeds them), but the executable and node_modules are not.
+!desktop/build/
+!desktop/build/**
+!desktop/frontend/dist/
+!desktop/frontend/dist/**
+desktop/build/bin/

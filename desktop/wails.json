@@ -1,0 +1,18 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Eddy",
+  "outputfilename": "eddy",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "Eddy contributors"
+  },
+  "info": {
+    "companyName": "Eddy",
+    "productName": "Eddy",
+    "productVersion": "0.3.0",
+    "comments": "Windows port: Wails + React UI, Go control plane, Rust brain sidecar"
+  }
+}

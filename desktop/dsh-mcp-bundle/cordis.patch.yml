@@ -1,0 +1,17 @@
+- insert:
+    - id: eddy-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: eddy
+        transport: stdio
+        command: 'C:/Users/deuce/Desktop/side-projects/not-as-serious/freefall/desktop/build/bin/eddy.exe'
+        args: ['mcp']
+        cwd: 'C:/Users/deuce/Desktop/side-projects/not-as-serious/freefall/desktop'
+        failOnStartupError: false
+        toolCallTimeoutMs: 120000
+        startupTimeoutMs: 20000
+        env:
+          APPDATA: 'C:/Users/deuce/AppData/Roaming'
+          LOCALAPPDATA: 'C:/Users/deuce/AppData/Local'
+          USERPROFILE: 'C:/Users/deuce'
+          EDDY_CONFIG_PATH: 'C:/Users/deuce/AppData/Roaming/Eddy/config/config.json'

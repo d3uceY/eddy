@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Eddy MCP",
+    "description": "Drives the running Eddy Windows app: observe screen frames, run and inspect tasks, act or point through its gate, and stop or change mode.",
+    "detail": "docs/DETAIL.md"
+  }
+}

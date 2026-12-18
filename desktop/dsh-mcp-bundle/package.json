@@ -1,0 +1,22 @@
+{
+  "name": "@local/eddy-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Connect DeepSeek Harness to the running Eddy Windows desktop app through its MCP server.",
+  "exports": {
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
