@@ -76,7 +76,7 @@ The Drop follows the SwiftUI reference's display-only behaviour. For pointer act
 
 ### State label and stop button
 
-`sendLabel` also calls `Overlay.SetStateLabel`. The label pill under the Drop follows the reference's `LabelPill`: a state dot (`Waiting for you` and `Paused` amber, `Error` red, `Done` green, otherwise the cursor blue), the state word in semibold, and an 18 px stop button. A click in the stop button calls `Overlay.SetOnStop`, which the app wires to `Server.StopAll`. The state still comes only from the label the server sends; nothing emits Error/Done labels yet, and there is no listening pulse or confirm pill.
+`sendLabel` also calls `Overlay.SetStateLabel`. The label pill under the Drop follows the reference's `LabelPill`: a state dot (`Waiting for you` and `Paused` amber, `Error` red, `Done` green, otherwise the cursor blue), the state word in semibold, and an 18 px stop button. A click in the stop button calls `Overlay.SetOnStop`, which the app wires to `Server.StopAll`. The state still comes only from the label the server sends; nothing emits Error/Done labels yet, and there is no listening pulse or confirm pill. The pointer tick also sets `StopHover` when the stop button is under the pointer and no drawing is hit, which draws its stronger hover disc.
 
 ## Files
 

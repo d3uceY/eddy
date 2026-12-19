@@ -23,6 +23,8 @@ The planner loop owns turns, confirmations, feedback, and the next fresh frame. 
 
 A `clear` line goes through the overlay path too. A failed client result returns `command_failed` to the caller. The result channel is registered before the command is sent, so a fast client cannot race the wait.
 
+Confirmation and command waits are cancellable. Stop, session close, and task cancellation reach the run's context, including an MCP `Act` run. When a task or `Act` ends, or an input NACK arrives, the server clears the stored held-input report and commits a release-all to the gate, so a held modifier cannot outlive the client releasing it. A gate check also receives the held keys reported by the client, normalized by the Rust gate.
+
 ## From a frame point to a screen point
 
 Frame pixels are converted before either a drawing or a pointer action is sent. The session looks up the frame mapping by sequence. It uses the display origin and point size from the client's session handshake, or the private capture region from `frame.meta`, scaled against the JPEG frame size. The details and the box half-pixel adjustment are in [Runtime architecture](architecture.md#wire-protocol-frames-and-coordinates).

@@ -12,6 +12,30 @@ Newest work goes first under **Done**. A useful entry says what was wrong, what 
 
 ## Done
 
+### 2026-12-19: Fix task run, Act cancellation, and held-input state
+
+**What changed.** Closed the state leaks from the [implicit state machine audit](../dev-docs/implicit-state-machines.md). The stop paths now use `Server.stopTaskIfActive` so `Session.close` and `stopCurrent` cannot overwrite a task that is already `done`; `planTask` also exits before another turn when its task is terminal. `Act` now owns a cancellable context in `taskCancel`, so Stop, a client disconnect, or session close reaches an in-flight confirmation. `GateCheck` now receives the client's reported held keys, and the Rust sidecar normalizes those names with `reported_held`. Task end, the end of `Act`, and every input NACK call `clearHeldInput`, which clears the stored report and sends the gate's existing `release all`. Rebuilt and refreshed [eddy-brain-rs.exe](../desktop/bundled/eddy-brain-rs.exe). Also fixed the two UI leaks: a failed onboarding save now shows in the wizard, and the stop button's hover state is now set from the pointer tick.
+
+**Tests.** Added [state_machine_test.go](../desktop/internal/server/state_machine_test.go) with four server tests (Act stop, terminal state after disconnect, reported held keys, and held clearing at task end and on NACK) and a Rust daemon test for `ctrl` to `control` normalization.
+
+**Checks.** `go test ./... -count=1`, `go test -race ./internal/server -count=1`, `go vet ./...`, `cargo test -p eddy-brain-rs --locked --manifest-path Cargo.toml`, and the frontend `npm run build` pass.
+
+**Still open.** The audit's mode copy between the server and the Rust client was not changed. Onboarding still has a copied draft, and no general task transition table was added.
+
+**Where to read.** [Implicit state machines](../dev-docs/implicit-state-machines.md), [request flow](../dev-docs/request-flow.md), and [overlay and Drop](../dev-docs/overlay.md).
+
+### 2026-12-19: Implicit state machine audit
+
+**What changed.** Added [Implicit state machines](../dev-docs/implicit-state-machines.md), an inventory of the eleven places where flags, strings, timers, queues, or channel entries decide what happens next. It covers the task lifecycle, planner run and status label, confirmation and command waits, held input and the gate, the user-takeover kill switch, the Rust command queue, the Drop and drawing animations, backend lifecycle, onboarding, voice capture, and the copies of the mode state. The [developer docs index](../dev-docs/README.md) links to it.
+
+**Found.** Two transitions were reproduced with temporary server tests, then those tests were removed. `Act` sets `busy` without setting `currentTask` or `taskCancel`, so `Server.Stop` does not cancel an in-flight confirmation; planner `task done` on the current task can be overwritten to `stopped` when the one-shot client closes before `currentTask` clears. The page also describes, without a reproduction, the held-key drift between the Rust client, the Go session, and the brain gate.
+
+**Checks.** Traced the writers and readers of each state. Ran the two temporary Go tests in `desktop/internal/server`; both reproduced the gaps above. No app code changed.
+
+**Follow-up.** The task/Act and held-input leaks, the onboarding error, and the stop-button hover were fixed later the same day; see the entry above. The mode copy is still open, and no general transition table was added.
+
+**Where to read.** [Implicit state machines](../dev-docs/implicit-state-machines.md).
+
 ### 2026-12-19: Audit cleanup — dead Go helpers and the Python prompt fallback
 
 **What changed.** Applied the ponytail-audit cuts after a green baseline run. Removed: `modes.PointerTolerance` and `pointer.go` (no caller); `brainrpc.Client.FlushStream`; `decider.AddressedToAgent`/`NeedsReplan`; `protocol.Bool`/`Flt`/`ValidModeName`; `Server.nowForSession`, `(*Session).modeSnapshot`; `overlay.mul`; and the write-only `Shape.Icon` field. The Python bridge's prompt fallback and `from eddy.brain.prompt import ...` are gone — Go always sends the messages. That let the bundled Python `eddy` tree shrink from 107 `.py` files to the 35-file import closure (providers, audio, config, redact, commands, draw, keys, tlds, safety/egress); the bundled bridge copy was synced. The duplicate bridge script copy was **not** removed: `go:embed all:bundled` needs it present before `build-bundle.ps1` runs, so deleting it would break `wails build`.
