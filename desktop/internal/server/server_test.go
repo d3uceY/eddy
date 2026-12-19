@@ -345,3 +345,14 @@ func TestActUsesGateAndConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigDefaultsMatchTheReferenceCaptureTimings(t *testing.T) {
+	var c Config
+	c.defaults()
+	if c.AppResponseTimeout != 1500*time.Millisecond {
+		t.Fatalf("app response timeout = %v, want 1.5s (the reference value)", c.AppResponseTimeout)
+	}
+	if c.ChangeThreshold != 1.5 {
+		t.Fatalf("change threshold = %v, want 1.5 (the reference ChangeGate)", c.ChangeThreshold)
+	}
+}

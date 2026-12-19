@@ -109,6 +109,12 @@ func (c *Config) defaults() {
 	if c.EarlyDoneThreshold <= 0 {
 		c.EarlyDoneThreshold = 0.8
 	}
+	if c.AppResponseTimeout <= 0 {
+		c.AppResponseTimeout = 1500 * time.Millisecond
+	}
+	if c.ChangeThreshold <= 0 {
+		c.ChangeThreshold = 1.5
+	}
 	if c.TaskTimeout <= 0 {
 		c.TaskTimeout = 120 * time.Second
 	}
