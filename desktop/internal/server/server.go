@@ -380,6 +380,22 @@ func (s *Server) setTaskState(id int64, state string) (TaskRecord, bool) {
 	return s.updateTask(id, func(t *TaskRecord) { t.State = state; t.Outcome = stateOutcome(state) })
 }
 
+// stopTaskIfActive is the stop path's transition: it never overwrites a
+// terminal state that the planner or the app has already set. changed is false
+// when the task was absent or already done or stopped.
+func (s *Server) stopTaskIfActive(id int64) (TaskRecord, bool) {
+	changed := false
+	rec, found := s.updateTask(id, func(t *TaskRecord) {
+		if t.State != "active" {
+			return
+		}
+		t.State = "stopped"
+		t.Outcome = stateOutcome("stopped")
+		changed = true
+	})
+	return rec, found && changed
+}
+
 func (s *Server) appendNote(id int64, note string) (TaskRecord, bool) {
 	if strings.TrimSpace(note) == "" {
 		return s.getTask(id)

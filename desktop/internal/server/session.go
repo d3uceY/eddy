@@ -335,6 +335,9 @@ func (s *Session) handleText(raw []byte) {
 			bad()
 			return
 		}
+		// The client releases everything before it sends a NACK. Drop the
+		// gate's copy too, or its next check sees modifiers that are up.
+		s.clearHeldInput()
 		if d.Scope == "escape" {
 			s.stopCurrent("escape")
 		}
@@ -579,6 +582,22 @@ func (s *Session) sendLabel(label string) error {
 	return s.emit(protocol.LabelUpdated, protocol.LabelUpdatedData{Label: label})
 }
 
+// clearHeldInput aligns the gate and the stored client report with input the
+// client has just released. The gate owns a second held set (from committed
+// holds); a synthetic release-all clears it without sending any input.
+func (s *Session) clearHeldInput() {
+	s.mu.Lock()
+	h := s.gateHandle
+	s.state.Held = nil
+	s.mu.Unlock()
+	if h == "" || s.srv.cfg.Brain == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = s.srv.cfg.Brain.ClearGateHeld(ctx, h)
+}
+
 func (s *Session) emitTask(t TaskRecord) error {
 	notes := any(append([]string(nil), t.Notes...))
 	return s.emit(protocol.TaskUpdated, protocol.Task{TaskID: t.TaskID, State: t.State, Title: t.Title, Notes: notes, Origin: t.Origin})
@@ -593,13 +612,17 @@ func (s *Session) close() {
 	s.closed = true
 	cancel := s.cancel
 	taskID := s.currentTask
+	taskCancel := s.taskCancel
 	gate := s.gateHandle
 	s.gateHandle = ""
 	s.mu.Unlock()
 	cancel()
+	if taskCancel != nil {
+		taskCancel()
+	}
 	_ = s.ws.Close()
 	if taskID != 0 {
-		s.srv.setTaskState(taskID, "stopped")
+		s.srv.stopTaskIfActive(taskID)
 	}
 	s.srv.mu.Lock()
 	delete(s.srv.sessions, s)
@@ -617,8 +640,7 @@ func (s *Session) stopCurrent(reason string) {
 	cancel := s.taskCancel
 	s.mu.Unlock()
 	if id != 0 {
-		s.srv.setTaskState(id, "stopped")
-		if t, ok := s.srv.getTask(id); ok {
+		if t, changed := s.srv.stopTaskIfActive(id); changed {
 			_ = s.emitTask(t)
 		}
 	}

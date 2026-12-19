@@ -367,6 +367,17 @@ func (c *Client) GateCommit(ctx context.Context, handle string, command any) ([]
 	err = json.Unmarshal(raw, &v)
 	return v.Held, err
 }
+
+// ClearGateHeld drops the gate's own held set without changing the client.
+// The gate already treats `release all` this way; the server uses it when the
+// client has released input, so the gate cannot keep a stale modifier.
+func (c *Client) ClearGateHeld(ctx context.Context, handle string) error {
+	_, err := c.GateCommit(ctx, handle, map[string]any{
+		"verb": "release",
+		"args": map[string]any{"key": "all"},
+	})
+	return err
+}
 func (c *Client) DropGate(ctx context.Context, handle string) error {
 	_, err := c.call(ctx, "gate_drop", map[string]any{"handle": handle})
 	return err

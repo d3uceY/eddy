@@ -465,6 +465,14 @@ func (s *Session) planTask(ctx context.Context, taskID int64, text string, md mo
 		if notes := s.takeDrawNotes(); len(notes) > 0 {
 			feedback = append(feedback, notes...)
 		}
+		if rec, ok := s.srv.getTask(taskID); !ok || rec.State != "active" {
+			// The planner or the app ended this task during the last turn.
+			// Do not start another planner call for a terminal task.
+			if ok {
+				s.finishTaskOutcome(taskID, rec.State, "", "")
+			}
+			return
+		}
 		if ctx.Err() != nil {
 			s.finishTask(taskID, "stopped", "")
 			return
@@ -629,12 +637,18 @@ func (s *Session) finishTaskOutcome(taskID int64, state, outcome, summary string
 			t.Notes = append(t.Notes, summary)
 		}
 	})
+	s.mu.Lock()
+	mine := s.currentTask == taskID
+	s.mu.Unlock()
+	if mine {
+		s.clearHeldInput()
+	}
 	// Clear the active slot BEFORE announcing done. A one-shot Rust client
 	// exits as soon as it reads task.updated done and closes its socket; if the
 	// slot were still named, close() would wrongly overwrite "completed" with
 	// "stopped" (a real race found by the app-level Rust client test).
 	s.mu.Lock()
-	mine := s.currentTask == taskID
+	mine = s.currentTask == taskID
 	if mine {
 		s.busy = false
 		s.currentTask = 0
@@ -662,6 +676,12 @@ func (s *Session) failTask(taskID int64, code, message string) {
 	_ = s.emitError(code, message)
 	s.mu.Lock()
 	mine := s.currentTask == taskID
+	s.mu.Unlock()
+	if mine {
+		s.clearHeldInput()
+	}
+	s.mu.Lock()
+	mine = s.currentTask == taskID
 	if mine {
 		s.busy = false
 		s.currentTask = 0
@@ -741,8 +761,11 @@ func (s *Session) runParsed(ctx context.Context, taskID int64, md modes.Mode, p 
 		return &apiError{"bad_command", err.Error()}
 	}
 	gateCmd := map[string]any{"verb": p.Verb, "args": p.Args}
+	s.mu.Lock()
+	held := append([]string(nil), s.state.Held...)
+	s.mu.Unlock()
 	gctx, c := context.WithTimeout(context.Background(), 5*time.Second)
-	gr, err := s.srv.cfg.Brain.GateCheck(gctx, gate, gateCmd, nil)
+	gr, err := s.srv.cfg.Brain.GateCheck(gctx, gate, gateCmd, held)
 	c()
 	if err != nil {
 		return &apiError{"brain_error", err.Error()}
@@ -861,9 +884,19 @@ func (s *Session) Act(ctx context.Context, lines []string) ([]string, error) {
 	}
 	w, h, seq, gate := s.lastFrameW, s.lastFrameH, s.lastFrameSeq, s.gateHandle
 	md := s.mode
+	ctx, cancel := context.WithCancel(ctx)
 	s.busy = true
+	s.taskCancel = cancel
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.busy = false; s.mu.Unlock(); _ = s.sendLabel("Listening") }()
+	defer func() {
+		cancel()
+		s.clearHeldInput()
+		s.mu.Lock()
+		s.taskCancel = nil
+		s.busy = false
+		s.mu.Unlock()
+		_ = s.sendLabel("Listening")
+	}()
 	out := make([]string, 0, len(lines))
 	for i, line := range lines {
 		if strings.ContainsAny(line, "\n\r") {
