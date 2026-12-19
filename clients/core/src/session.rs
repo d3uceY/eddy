@@ -191,6 +191,11 @@ impl<T: Transport> Client<T> {
         self.stopped
     }
 
+    /// How often the wait loops should try to capture a frame.
+    pub fn capture_interval(&self) -> Duration {
+        self.b.capture.poll_interval()
+    }
+
     fn send(&mut self, kind: &str, data: &impl Serialize) -> Result<(), String> {
         self.ids += 1;
         let text = encode(kind, self.session.as_deref(), self.now(), self.ids, data);
@@ -311,7 +316,11 @@ impl<T: Transport> Client<T> {
         // Commands run in this same loop, so every input acknowledged so far
         // was posted before this instant and none during the grab.
         let captured = self.now();
-        let frame = self.b.capture.grab(display, &plan)?;
+        // A change-gated capture says None instead of sending the same frame
+        // again (a heartbeat still returns a frame).
+        let Some(frame) = self.b.capture.grab(display, &plan)? else {
+            return Ok(false);
+        };
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
             self.log
                 .push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
@@ -329,7 +338,7 @@ impl<T: Transport> Client<T> {
             height: frame.height,
             display,
             scale: frame.width as f64 / plan.region[2],
-            changed_rect: None,
+            changed_rect: frame.changed_rect.clone(),
             region: private.then_some(plan.region),
             windows: plan.windows,
             captured: Some(captured),

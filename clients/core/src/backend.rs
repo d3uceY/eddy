@@ -4,6 +4,7 @@
 use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
+use std::time::Duration;
 
 /// One encoded frame.
 #[derive(Debug, Clone)]
@@ -14,6 +15,9 @@ pub struct Frame {
     /// The process the pixels came from: Some(binding) for a Private-mode
     /// frame built only from that process's windows, None for full screen.
     pub owner: Option<TargetBinding>,
+    /// The changed rect `[x, y, w, h]` in frame pixels (empty: a heartbeat,
+    /// the same picture), or None when the backend does not change-gate.
+    pub changed_rect: Option<Vec<i64>>,
 }
 
 pub trait Capture {
@@ -30,7 +34,16 @@ pub trait Capture {
     /// Capture what `plan` allows: its region, masked to `plan.keep` when set.
     /// Windows: Windows.Graphics.Capture (per window in Private mode).
     /// Linux: X11 per-window capture, or the ScreenCast portal on Wayland.
-    fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String>;
+    /// None: this cycle has no frame to send (change-gated and still inside
+    /// the heartbeat's wait).
+    fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Option<Frame>, String>;
+
+    /// How often the runner asks for a frame. A change-gated backend polls at
+    /// the macOS capture's 4 fps so a change is sent at once; the others keep
+    /// the one-second cadence.
+    fn poll_interval(&self) -> Duration {
+        Duration::from_secs(1)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

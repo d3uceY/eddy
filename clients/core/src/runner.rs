@@ -345,6 +345,7 @@ fn wait_for_task<T: Transport>(
     budget: Duration,
     mut elapsed: impl FnMut() -> Duration,
 ) -> Result<(), String> {
+    let interval = c.capture_interval();
     let mut last_frame = Duration::ZERO;
     loop {
         let remaining = budget.saturating_sub(elapsed());
@@ -376,7 +377,7 @@ fn wait_for_task<T: Transport>(
         if now >= budget {
             break;
         }
-        if now.saturating_sub(last_frame) >= Duration::from_secs(1) {
+        if now.saturating_sub(last_frame) >= interval {
             c.capture_once()?;
             last_frame = elapsed();
         }
@@ -392,6 +393,7 @@ fn wait_idle<T: Transport>(
     budget: Duration,
     mut elapsed: impl FnMut() -> Duration,
 ) -> Result<(), String> {
+    let interval = c.capture_interval();
     let mut last_frame = elapsed();
     loop {
         let remaining = budget.saturating_sub(elapsed());
@@ -410,7 +412,7 @@ fn wait_idle<T: Transport>(
         if now >= budget {
             break;
         }
-        if now.saturating_sub(last_frame) >= Duration::from_secs(1) {
+        if now.saturating_sub(last_frame) >= interval {
             c.capture_once()?;
             last_frame = now;
         }
@@ -784,7 +786,8 @@ mod tests {
                     .send_text(encode(ev::TASK_UPDATED, Some("s_1"), 1.0, i as u64 + 2, &task))
                     .unwrap();
             }
-            // The first read reaches the one-second refresh boundary.
+            // The first read reaches the frame interval boundary (one second
+            // for this un-gated fake capture).
             let budget = Duration::from_secs(seconds);
             let mut clock = [0, 1, 1, 1].into_iter().map(Duration::from_secs);
             let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));

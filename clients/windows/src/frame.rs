@@ -3,6 +3,8 @@
 //! the target's own window captures on black, nothing else), downscaling,
 //! and the 24-bit BGR rows the JPEG encoder takes.
 
+use std::time::{Duration, Instant};
+
 /// Packed 8-bit BGRA, `width * 4` bytes per row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bgra {
@@ -11,10 +13,130 @@ pub struct Bgra {
     pub data: Vec<u8>,
 }
 
-/// Limit the longer edge before encoding. A second resize by the model
-/// can put its pixel coordinates in a different space than the sent frame
-/// (and the brain refuses frames over 16 MP).
-pub const MAX_EDGE: u32 = 1920;
+/// Limit the longer edge before encoding, the macOS capture's `maxEdge`
+/// default. A second resize by the model can put its pixel coordinates in a
+/// different space than the sent frame, and the brain refuses frames over 16 MP.
+pub const MAX_EDGE: u32 = 1280;
+
+/// Resend an unchanged frame this often so the brain never works from a stale
+/// view (the macOS capture's heartbeat).
+pub const HEARTBEAT: Duration = Duration::from_secs(1);
+
+/// Change gating and its heartbeat, ported from the macOS `FrameGate` and
+/// `Capture.swift`: a dense 256 x 160 luma grid per frame (one point every
+/// ~5 px of a 1280 px frame) and a frame counts as changed when any point
+/// moves by more than `threshold`.
+///
+/// `observe` returns None when the frame must not be sent. A changed frame
+/// returns its changed rect `[x, y, w, h]` in frame pixels; a heartbeat returns
+/// an empty rect (the same picture, nothing to re-check).
+pub struct ChangeGate {
+    threshold: u8,
+    last: Option<Vec<u8>>,
+    size: (u32, u32),
+    last_sent: Option<Instant>,
+}
+
+impl Default for ChangeGate {
+    fn default() -> Self {
+        Self::new(6)
+    }
+}
+
+impl ChangeGate {
+    pub const COLS: usize = 256;
+    pub const ROWS: usize = 160;
+
+    pub fn new(threshold: u8) -> Self {
+        ChangeGate {
+            threshold,
+            last: None,
+            size: (0, 0),
+            last_sent: None,
+        }
+    }
+
+    /// Sample a luma grid from BGRA pixels, at cell centres.
+    pub fn grid(img: &Bgra) -> Vec<u8> {
+        let (w, h) = (img.width as usize, img.height as usize);
+        let mut out = vec![0u8; Self::COLS * Self::ROWS];
+        if w == 0 || h == 0 {
+            return out;
+        }
+        for r in 0..Self::ROWS {
+            let y = ((r * h + h / 2) / Self::ROWS).min(h - 1);
+            for c in 0..Self::COLS {
+                let x = ((c * w + w / 2) / Self::COLS).min(w - 1);
+                let o = (y * w + x) * 4;
+                let b = img.data[o] as u32;
+                let g = img.data[o + 1] as u32;
+                let r_ = img.data[o + 2] as u32;
+                out[r * Self::COLS + c] = ((b * 29 + g * 150 + r_ * 77) >> 8) as u8;
+            }
+        }
+        out
+    }
+
+    /// The changed rect `[x, y, w, h]` when the grid differs enough from the
+    /// last one sent, nil when unchanged. The first frame, or a new frame size,
+    /// is the whole frame. The baseline is kept on an unchanged grid so small
+    /// updates accumulate instead of disappearing into a heartbeat.
+    pub fn feed(&mut self, grid: &[u8], width: u32, height: u32) -> Option<Vec<i64>> {
+        let first = self
+            .last
+            .as_ref()
+            .is_none_or(|p| p.len() != grid.len() || self.size != (width, height));
+        if first {
+            self.last = Some(grid.to_vec());
+            self.size = (width, height);
+            return Some(vec![0, 0, width as i64, height as i64]);
+        }
+        let prev = self.last.as_ref().unwrap();
+        let (mut min_c, mut min_r) = (usize::MAX, usize::MAX);
+        let (mut max_c, mut max_r) = (0usize, 0usize);
+        let mut any = false;
+        for i in 0..grid.len() {
+            if grid[i].abs_diff(prev[i]) > self.threshold {
+                let r = i / Self::COLS;
+                let c = i % Self::COLS;
+                min_c = min_c.min(c);
+                max_c = max_c.max(c);
+                min_r = min_r.min(r);
+                max_r = max_r.max(r);
+                any = true;
+            }
+        }
+        if !any {
+            return None;
+        }
+        self.last = Some(grid.to_vec());
+        self.size = (width, height);
+        let cw = width as f64 / Self::COLS as f64;
+        let rh = height as f64 / Self::ROWS as f64;
+        let x = (min_c as f64 * cw) as i64;
+        let y = (min_r as f64 * rh) as i64;
+        Some(vec![
+            x,
+            y,
+            ((max_c + 1) as f64 * cw) as i64 - x,
+            ((max_r + 1) as f64 * rh) as i64 - y,
+        ])
+    }
+
+    /// Feed a frame; Some(rect) says send it (an empty rect is a heartbeat),
+    /// None says the frame is unchanged and no heartbeat is due.
+    pub fn observe(&mut self, img: &Bgra, now: Instant) -> Option<Vec<i64>> {
+        let changed = self.feed(&Self::grid(img), img.width, img.height);
+        let heartbeat = self
+            .last_sent
+            .is_none_or(|t| now.saturating_duration_since(t) >= HEARTBEAT);
+        if changed.is_none() && !heartbeat {
+            return None;
+        }
+        self.last_sent = Some(now);
+        Some(changed.unwrap_or_default())
+    }
+}
 
 /// Scale down until neither edge is over `max_edge` (box filter, aspect kept).
 pub fn fit(src: Bgra, max_edge: u32) -> Bgra {
@@ -265,25 +387,25 @@ mod tests {
     }
 
     #[test]
-    fn fit_caps_the_height_of_portrait_frames() {
-        // Capping only the width left the longer edge over the limit.
+    fn fit_caps_the_longer_edge_at_the_macos_default() {
+        // 1280 px, not 1920: the macOS app's maxEdge default.
         for ((w, h), want) in [
-            ((2160, 3840), (1080, 1920)), // was 1920x3413
-            ((1600, 2560), (1200, 1920)), // was sent as it is
-            ((1920, 2880), (1280, 1920)), // was sent as it is
-            ((1, 2160), (1, 1920)),       // width cannot shrink any further
-            ((2, 4096), (1, 1920)),
-            ((1001, 3000), (640, 1920)), // round only the short edge
+            ((2160, 3840), (720, 1280)),
+            ((1600, 2560), (800, 1280)),
+            ((1920, 2880), (853, 1280)),
+            ((1, 2160), (1, 1280)),
+            ((2, 4096), (1, 1280)),
+            ((1001, 3000), (427, 1280)),
         ] {
             let out = fit(Bgra::black(w, h), MAX_EDGE);
             assert_eq!((out.width, out.height), want, "{w}x{h}");
         }
-        // Landscape frames keep the size the width cap gave them.
         for ((w, h), want) in [
-            ((3840, 2160), (1920, 1080)),
-            ((3440, 1440), (1920, 803)),
-            ((1920, 1080), (1920, 1080)),
-            ((1080, 1920), (1080, 1920)),
+            ((3840, 2160), (1280, 720)),
+            ((3440, 1440), (1280, 535)),
+            ((1920, 1080), (1280, 720)),
+            ((1280, 720), (1280, 720)),
+            ((1080, 1920), (720, 1280)),
         ] {
             let out = fit(Bgra::black(w, h), MAX_EDGE);
             assert_eq!((out.width, out.height), want, "{w}x{h}");
@@ -336,52 +458,45 @@ mod tests {
 
     #[test]
     fn clicks_on_a_fitted_portrait_frame_land_on_both_axes() {
-        // A 2160x3840 portrait monitor to the right of a 1920-wide one. The
-        // width-only cap sent this as 1920x3413, over the long-edge limit.
+        // A 2160x3840 portrait monitor to the right of a 1920-wide one.
         let region = [1920.0, 0.0, 2160.0, 3840.0];
-        let old = downscale(Bgra::black(2160, 3840), MAX_EDGE);
-        assert_eq!((old.width, old.height), (1920, 3413));
         let out = fit(Bgra::black(2160, 3840), MAX_EDGE);
-        assert_eq!((out.width, out.height), (1080, 1920));
-        // Each frame pixel covers 2x2 screen pixels; its centre is +1.
-        assert_eq!(click(region, &out, 0, 0), (1921.0, 1.0));
-        assert_eq!(click(region, &out, 540, 960), (1920.0 + 1081.0, 1921.0));
-        assert_eq!(click(region, &out, 1079, 1919), (1920.0 + 2159.0, 3839.0));
+        assert_eq!((out.width, out.height), (720, 1280));
+        // Each frame pixel covers 3x3 screen pixels; its centre is +1.5.
+        assert_eq!(click(region, &out, 0, 0), (1921.5, 1.5));
+        assert_eq!(click(region, &out, 360, 640), (1920.0 + 1081.5, 1921.5));
+        assert_eq!(click(region, &out, 719, 1279), (1920.0 + 2158.5, 3838.5));
         // The bottom row of the frame reaches the bottom of the monitor,
         // and a point past the frame is refused rather than clamped.
         let map = eddy_client_core::plan::Mapping {
             region,
             frame: [out.width, out.height],
         };
-        assert!(map.to_global(0, 1920).is_err());
-        assert!(map.to_global(1080, 0).is_err());
+        assert!(map.to_global(0, 1280).is_err());
+        assert!(map.to_global(720, 0).is_err());
         // A narrow crop that does not divide evenly keeps each axis on
         // its own scale: the last pixel still lands inside the region.
         let region = [0.0, 0.0, 1001.0, 3000.0];
         let out = fit(Bgra::black(1001, 3000), MAX_EDGE);
-        assert_eq!((out.width, out.height), (640, 1920));
-        let (x, y) = click(region, &out, 639, 1919);
-        assert!(
-            (1000.0..1001.0).contains(&x) && (2998.0..3000.0).contains(&y),
-            "{x},{y}"
-        );
+        assert_eq!((out.width, out.height), (427, 1280));
+        let (x, y) = click(region, &out, 426, 1279);
+        assert!((999.0..1001.0).contains(&x) && (2998.0..3000.0).contains(&y), "{x},{y}");
     }
 
     #[test]
     fn clicks_on_a_landscape_frame_map_as_before() {
-        // Landscape frames are fitted exactly as the width-only cap did.
         let region = [0.0, 0.0, 3840.0, 2160.0];
         let out = fit(Bgra::black(3840, 2160), MAX_EDGE);
         assert_eq!(out, downscale(Bgra::black(3840, 2160), MAX_EDGE));
-        assert_eq!((out.width, out.height), (1920, 1080));
-        assert_eq!(click(region, &out, 0, 0), (1.0, 1.0));
-        assert_eq!(click(region, &out, 960, 540), (1921.0, 1081.0));
-        assert_eq!(click(region, &out, 1919, 1079), (3839.0, 2159.0));
-        // A 1920x1080 screen is sent as it is: one frame pixel per point.
-        let region = [-1920.0, 0.0, 1920.0, 1080.0];
-        let out = fit(Bgra::black(1920, 1080), MAX_EDGE);
-        assert_eq!((out.width, out.height), (1920, 1080));
-        assert_eq!(click(region, &out, 100, 200), (-1820.0 + 0.5, 200.5));
+        assert_eq!((out.width, out.height), (1280, 720));
+        assert_eq!(click(region, &out, 0, 0), (1.5, 1.5));
+        assert_eq!(click(region, &out, 640, 360), (1921.5, 1081.5));
+        assert_eq!(click(region, &out, 1279, 719), (3838.5, 2158.5));
+        // A 1280x720 screen is sent as it is: one frame pixel per point.
+        let region = [-1280.0, 0.0, 1280.0, 720.0];
+        let out = fit(Bgra::black(1280, 720), MAX_EDGE);
+        assert_eq!((out.width, out.height), (1280, 720));
+        assert_eq!(click(region, &out, 100, 200), (-1280.0 + 100.5, 200.5));
     }
 
     fn solid(w: u32, h: u32, bgr: [u8; 3]) -> Bgra {
@@ -596,5 +711,87 @@ mod tests {
         assert_eq!(stride, 12);
         assert_eq!(&buf[..9], &[1, 2, 3, 1, 2, 3, 1, 2, 3]);
         assert_eq!(buf.len(), 24);
+    }
+
+    fn gray(w: u32, h: u32, v: u8) -> Bgra {
+        let mut b = Bgra::black(w, h);
+        for px in b.data.chunks_exact_mut(4) {
+            px[0] = v;
+            px[1] = v;
+            px[2] = v;
+        }
+        b
+    }
+
+    #[test]
+    fn change_gate_samples_luma_at_cell_centres() {
+        assert_eq!((ChangeGate::COLS, ChangeGate::ROWS), (256, 160));
+        // At 1280x720 the first grid point is frame pixel (2, 2).
+        let mut img = Bgra::black(1280, 720);
+        img.data[(2 * 1280 + 2) * 4] = 255; // blue
+        let g = ChangeGate::grid(&img);
+        assert_eq!(g[0], ((255u32 * 29) >> 8) as u8);
+        assert_eq!(g[1], 0);
+        // At 256x160 every grid point is one frame pixel.
+        let mut small = Bgra::black(256, 160);
+        small.data[(5 * 256 + 7) * 4 + 1] = 255; // green
+        let g = ChangeGate::grid(&small);
+        assert_eq!(g[5 * 256 + 7], ((255u32 * 150) >> 8) as u8);
+        assert_eq!(g[5 * 256 + 8], 0);
+    }
+
+    #[test]
+    fn change_gate_ignores_changes_at_the_threshold_and_keeps_small_ones() {
+        let mut gate = ChangeGate::new(6);
+        let black = gray(256, 160, 0);
+        let t0 = Instant::now();
+        assert_eq!(gate.observe(&black, t0), Some(vec![0, 0, 256, 160]));
+
+        // A luma difference of exactly the threshold is not a change.
+        let small = gray(256, 160, 6);
+        assert_eq!(gate.observe(&small, t0 + Duration::from_millis(100)), None);
+        // The baseline is still black, so the next step accumulates from 0.
+        let changed = gray(256, 160, 8);
+        assert_eq!(
+            gate.observe(&changed, t0 + Duration::from_millis(200)),
+            Some(vec![0, 0, 256, 160])
+        );
+        assert_eq!(gate.observe(&changed, t0 + Duration::from_millis(300)), None);
+    }
+
+    #[test]
+    fn change_gate_returns_the_changed_rect_in_frame_pixels() {
+        let mut gate = ChangeGate::new(6);
+        let img = Bgra::black(1280, 720);
+        let g0 = ChangeGate::grid(&img);
+        assert_eq!(gate.feed(&g0, 1280, 720), Some(vec![0, 0, 1280, 720]));
+        let mut g = g0.clone();
+        g[20 * 256 + 10] = 255;
+        g[25 * 256 + 20] = 255;
+        // cell -> frame: x=col*5, y=row*4.5; the rect spans both corners.
+        assert_eq!(gate.feed(&g, 1280, 720), Some(vec![50, 90, 55, 27]));
+        assert_eq!(gate.feed(&g, 1280, 720), None);
+
+        // A new frame size is a whole new frame, never a sliver of the old.
+        let small = vec![0u8; 256 * 160];
+        assert_eq!(gate.feed(&small, 256, 160), Some(vec![0, 0, 256, 160]));
+    }
+
+    #[test]
+    fn change_gate_sends_a_heartbeat_after_a_second_of_no_change() {
+        let mut gate = ChangeGate::default();
+        let black = gray(256, 160, 0);
+        let t = Instant::now();
+        assert_eq!(gate.observe(&black, t), Some(vec![0, 0, 256, 160]));
+        assert_eq!(gate.observe(&black, t + Duration::from_millis(999)), None);
+        assert_eq!(gate.observe(&black, t + Duration::from_secs(1)), Some(vec![]));
+        assert_eq!(gate.observe(&black, t + Duration::from_millis(1500)), None);
+
+        // A changed frame restarts the heartbeat clock.
+        let white = gray(256, 160, 255);
+        let changed = gate.observe(&white, t + Duration::from_millis(1600)).unwrap();
+        assert_eq!(changed, vec![0, 0, 256, 160]);
+        assert_eq!(gate.observe(&white, t + Duration::from_millis(2000)), None);
+        assert_eq!(gate.observe(&white, t + Duration::from_millis(2600)), Some(vec![]));
     }
 }

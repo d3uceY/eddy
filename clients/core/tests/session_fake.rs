@@ -421,7 +421,7 @@ fn windows_private_session_announces_the_selected_display_before_the_first_frame
                 on_screen: true,
             }]
         }
-        fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+        fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Option<Frame>, String> {
             self.0.grab(display, plan)
         }
     }
@@ -500,7 +500,7 @@ fn each_capture_cycle_reads_the_live_display_layout() {
                 on_screen: true,
             }]
         }
-        fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+        fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Option<Frame>, String> {
             self.inner.grab(display, plan)
         }
     }
@@ -1041,4 +1041,62 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     );
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
+}
+
+#[test]
+fn a_gated_capture_that_says_none_sends_nothing_and_keeps_the_sequence() {
+    use eddy_client_core::backend::{Capture, Frame};
+    use eddy_client_core::privacy::{CapturePlan, WindowInfo};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct EveryOther {
+        inner: fakes::FakeCapture,
+        calls: Rc<RefCell<u32>>,
+    }
+    impl Capture for EveryOther {
+        fn displays(&self) -> Vec<DisplayInfo> {
+            self.inner.displays()
+        }
+        fn display_bounds(&self, display: u32) -> Option<[f64; 4]> {
+            self.inner.display_bounds(display)
+        }
+        fn windows(&self) -> Vec<WindowInfo> {
+            self.inner.windows()
+        }
+        fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Option<Frame>, String> {
+            let mut calls = self.calls.borrow_mut();
+            *calls += 1;
+            if *calls % 2 == 0 {
+                Ok(None)
+            } else {
+                self.inner.grab(display, plan)
+            }
+        }
+    }
+
+    let (client_end, brain_end) = mem_pair();
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "test"}));
+    let (mut backends, _h) = fakes::backends(None);
+    backends.capture = Box::new(EveryOther {
+        inner: fakes::FakeCapture::new(),
+        calls: Rc::new(RefCell::new(0)),
+    });
+    let mut c = Client::new(ClientConfig::new("eddy-test/0.1"), client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+
+    assert!(c.capture_once().unwrap(), "first frame is sent");
+    assert_eq!(brain.expect("media")["seq"], 1);
+    brain.expect(ev::FRAME_META);
+    assert!(!c.capture_once().unwrap(), "a gated frame is not sent");
+    assert!(brain.idle(), "nothing is sent for a frame the gate skipped");
+    assert!(c.capture_once().unwrap(), "the next changed frame is sent");
+    assert_eq!(
+        brain.expect("media")["seq"],
+        2,
+        "a skipped frame did not use a sequence"
+    );
+    brain.expect(ev::FRAME_META);
 }

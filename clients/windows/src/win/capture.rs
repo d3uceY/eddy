@@ -253,6 +253,9 @@ pub struct WinCapture {
     streams: HashMap<isize, Stream>,
     /// Private mode: the bound app instance. None: full screen only.
     target: Option<TargetBinding>,
+    /// The macOS-style change gate and heartbeat: only a changed frame (or
+    /// one heartbeat a second) is sized, encoded and sent.
+    gate: frame::ChangeGate,
 }
 
 impl WinCapture {
@@ -277,6 +280,7 @@ impl WinCapture {
             monitors,
             streams: HashMap::new(),
             target,
+            gate: frame::ChangeGate::default(),
         })
     }
 
@@ -331,14 +335,20 @@ impl WinCapture {
         self.streams.get_mut(&hwnd).unwrap().latest(d3d)
     }
 
-    fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
+    fn encode(&mut self, img: Bgra, owner: Option<TargetBinding>) -> Result<Option<Frame>, String> {
         let img = frame::fit(img, frame::MAX_EDGE);
-        Ok(Frame {
+        // Changed: send the frame with its changed rect. Unchanged: send
+        // nothing until the one-second heartbeat, marked by an empty rect.
+        let Some(changed) = self.gate.observe(&img, Instant::now()) else {
+            return Ok(None);
+        };
+        Ok(Some(Frame {
             jpeg: self.jpeg.encode(&img)?,
             width: img.width,
             height: img.height,
             owner,
-        })
+            changed_rect: Some(changed),
+        }))
     }
 }
 
@@ -351,6 +361,12 @@ fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
 }
 
 impl Capture for WinCapture {
+    fn poll_interval(&self) -> Duration {
+        // Up to 4 fps when the screen changes, as the macOS capture does; the
+        // gate skips the encode and the send on the unchanged polls.
+        Duration::from_millis(250)
+    }
+
     fn refresh(&mut self) {
         self.refresh_layout();
     }
@@ -386,7 +402,7 @@ impl Capture for WinCapture {
         probe::windows().into_iter().map(|(_, w)| w).collect()
     }
 
-    fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+    fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Option<Frame>, String> {
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
             let (img, rect) = self.monitor_stream(display)?;
