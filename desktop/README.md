@@ -62,12 +62,15 @@ API keys are never written to config.json. config.json is created when the app l
 
 ### Real Windows capture/input
 
-Privacy > "Use the Rust Windows client for real screen capture" switches Submit to spawn the original
-eddy-windows.exe against the same Go brain (dry-run, Guide, or Private Background). It is the existing
-Rust Windows implementation: Windows.Graphics.Capture, UI Automation, SendInput, Esc-twice hooks, Private mode
-pid binding, password-safe UIA and background app-targeted input. The client is given the owner token only in its
-env (never arguments); it proves the token before sending any frame. This path is tested with --fake but not
-against a real desktop in this change. The default is off, so onboarding/Demo do not capture the screen.
+Privacy > "Use the Rust Windows client for real screen capture" starts one long-lived eddy-windows.exe
+client against the same Go brain (dry-run, Guide, or Private Background). The client runs with --idle:
+it keeps sending frames and answering commands between tasks, so MCP observe/act and the app's Submit use
+the same live session. Relevant setting changes rebuild the backend and restart the client. It is the
+existing Rust Windows implementation: Windows.Graphics.Capture, UI Automation, SendInput, Esc-twice hooks,
+Private mode pid binding, password-safe UIA and background app-targeted input. The client is given the
+owner token only in its env (never arguments); it proves the token before sending any frame. Background
+mode needs Privacy > Share: Private mode: one app plus that app's name. The default is off, so
+onboarding/Demo do not capture the screen.
 
 ## Phase log
 
@@ -82,8 +85,11 @@ against a real desktop in this change. The default is off, so onboarding/Demo do
 | 7. Wails + React UI | Home/tasks/frame; seven settings panes: General, Voice, Models, Safety, Shortcuts, Privacy, About; onboarding; hide-on-close, single-instance re-show, Quit. | npm run build, wails build, CUA-driven real window run |
 | 8. One binary | Rust daemon + Rust Windows client + Python 3.13 + httpx embedded; first-run extraction; integrated Demo through Python -> Rust -> Go -> WebSocket client. | app Go tests, isolated-folder exe run |
 | 9. Existing Rust client compatibility | The original Rust Windows client with --fake backends completes a demo task against the Go brain; owner proof verified. | internal/server TestRustWindowsClient... |
-| 48. Simple pointer lane | A point "click the Apply button" instruction picks the best matching accessibility element by word overlap, then runs click/double/point_at through the same gate and element ack path. No Dexter server; point_at draws a marker on the overlay. | pointerlane tests |
-| 47. Visible Win32 overlay | A click-through topmost layered window draws circle/arrow/highlight/box/ellipse/clear and point_at rings. Draw verbs are handled server-side instead of going to the Rust client; Guide allowed verbs now actually reach the gate instead of all failing modes.Check. | overlay window test, full go test |
+| 51. Vector blue cursor | The supplied blue cursor is drawn from three traced contours with gradient fills and a soft blurred shadow, through the existing tilt/swell pose. The embedded PNG sprite and its decoder are gone. | cursor art tests, preview vs reference, live screenshot |
+| 50. Every draw verb | stroke, pen and marker ink (Catmull-Rom path, length pacing), step badges, note and answer cards with a markdown subset, erase by @id or rectangle, and el_* element placements now paint in the Win32 overlay. Frame mapping covers ink paths and element rects; painting shifts to window space when the virtual-screen origin is negative. | overlay draw tests, server framemap tests, live MCP screenshot crops |
+| 49. SwiftUI Drop + ink renderer | Ports the macOS Flight.swift/Trail/Drop and DrawRenderer behaviour: a 28 px canopy Drop follows the pointer at rest, arcs above the screen to click/scroll/drag/inspect/point targets with trail, tilt, ripple and 6 s hold, then springs back. A move-only overlay never moves the real pointer. Ink is now antialiased vector art with round caps, upward-curving arrows, glow + dark halo, eased stroke-in, highlight fill and fading; labels are Freefall pills with the F mark; label/text/line joined the draw verbs. Display mapping still applies. | cursor/flight tests, framing+FlyTo wire test, live MCP burst frames |
+| 48. Simple pointer lane | A point "click the Apply button" instruction picks the best matching accessibility element by word overlap, then runs click/double/point_at through the same gate and element ack path. No Dexter server; point_at now flies the Drop and shows its label pill. | pointerlane tests |
+| 47. Visible Win32 overlay | A click-through topmost layered window originally drew basic GDI shapes. It is superseded by phase 49's per-pixel-alpha SwiftUI-style renderer; draw verbs are handled server-side instead of going to the Rust client; Guide allowed verbs reach the gate. | overlay window test, full go test |
 | 46. Draw-event feedback | draw.event is validated (kind, by, IDs ≤32 matching the reference id regex); reference feedback lines are deduped, kept up to 4, and drained into next planner turn feedback. The visible overlay and the simple pointer lane are covered by phases 47-48; the external Dexter server lane remains unported. | internal/server drawnotes tests |
 | 45. ONNX runtime trimmed + compressed | Removed unused sympy/mpmath and optional onnxruntime tools/transformers, numpy tests and pycache; site-packages is now a zip embedded in Go and expanded on first launch. Whisper Small still transcribes the SAPI WAV exactly. exe 225.5 MB -> 68.2 MB. | go test ./...; Wails build; fresh LocalAppData extraction smoke |
 | 44. answer.insert | Normalizes a one-line answer (whitespace collapse, removes Cc/Cf characters, 2000-char cap), then types it through Act→Rust parse→gate→runParsed as a quoted type line. Invalid answers emit bad_event. | internal/server answer.insert test |

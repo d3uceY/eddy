@@ -1,0 +1,57 @@
+# Runtime architecture
+
+The Windows port runs as one Go executable with a Wails UI and a small set of helper processes. This page covers how those pieces fit together, what starts them, and how frames and screen coordinates move between them.
+
+## One executable, several processes
+
+`desktop/main.go` starts Wails with the compiled React UI embedded in the executable. With no arguments, the app runs as a normal Windows GUI. The same `eddy.exe mcp` command starts an MCP stdio bridge instead; `runCLI` in `desktop/cli.go` handles the CLI paths.
+
+```text
+eddy.exe (Go, Wails)
+  React UI in WebView2  <-->  App bindings
+  Go server.Server  <--ws-->  eddy-windows.exe (Rust real client)
+     |  brainrpc.Client  <--stdio JSONL-->  eddy-brain-rs.exe
+     |  pybridge.Client  <--stdio JSONL-->  python.exe + eddy_pybridge.py
+     |  decider, modes
+     |  overlay.Overlay  (Win32 layered window, same process)
+  control HTTP server  <--loopback+token-->  eddy.exe mcp
+```
+
+The bundled runtimes are not linked into the Go binary. `desktop/bundle.go` verifies and extracts the contents of `desktop/bundled/` to `%LOCALAPPDATA%\Eddy\runtime\<bundle-hash>\bundled\` on first use. Each boundary uses a small protocol: JSON Lines over pipes for Rust and Python, the WebSocket v1 protocol for clients, and an HTTP JSON control channel for MCP. The app builds with `CGO_ENABLED=0`; no C ABI is involved.
+
+The process boundaries and their owners:
+
+- **Go app and server:** the Wails app owns the UI bindings, settings, and server lifecycle. `server.Server` owns sessions, tasks, gates, confirmations, and the latest frame.
+- **`eddy-brain-rs.exe`:** one sidecar for the Rust line parser and hard gate rules. Go talks to it through `brainrpc.Client`.
+- **Python bridge:** optional child process that calls the original provider adapters and prompt code. Go reaches it through `pybridge.Client`.
+- **`eddy-windows.exe`:** the real Windows client. It captures frames, executes input, and connects back to the server over loopback WebSocket.
+- **`eddy.exe mcp`:** a second process that bridges MCP tools to the app's control HTTP server.
+
+## Startup and the backend lifecycle
+
+`NewApp` loads settings, secrets, and memory. Wails calls `App.startup`, which:
+
+1. Creates `overlay.New()`. That starts the always-on layered window before the backend does any work, so the Drop can follow the pointer at launch.
+2. Starts the backend through `startBackendLocked`: starts the `eddy-brain-rs` sidecar, creates an owner token, starts the Python bridge when available, builds the decider, starts the loopback `server.Server`, and starts the control server.
+3. Starts hotkeys and the tray controller.
+
+The server listens on `127.0.0.1`, usually port 8765, and tries the next port if that one is busy. `control.Serve` uses an ephemeral port and writes `{port, token}` to `%APPDATA%\Eddy\control.json` for the MCP process.
+
+After the server starts, the backend picks one client path:
+
+- **Demo:** when the provider is a `fake:` provider and `UseRustClient` is off, an in-process `demoagent` connects to the server and depends entirely on generated JPEG frames. It never posts desktop input.
+- **Real Windows client:** when `UseRustClient` is on, `startPersistentRustClientLocked` launches one long-lived `eddy-windows.exe --idle` with the owner token in its environment. No demo agent is started. The same live session serves the app's Submit and MCP observe/act calls.
+
+The Rust client is started with `--seconds 86400 --yes --idle`. `--idle` keeps it connected between tasks and keeps capturing frames. The real client runs in `dry-run`, `guide`, or private `background` mode; Background needs an app selected under Privacy > Share. Drive has no Windows consent flow yet. `Submit` only starts a task on this existing session; it does not start another short-lived client.
+
+Changing a backend-relevant setting calls `startBackendLocked` again. That stops the old server and child processes and starts them around the new settings. You do not need to move an active session around by hand.
+
+## Wire protocol, frames, and coordinates
+
+The contract is `protocol/eddy-protocol.v1.json`. Text WebSocket messages are JSON envelopes `{type, id, session, ts, data}`; binary messages carry media behind a 13-byte header. The Rust and Go types are generated or checked against the schema, and spec tests exercise both sides.
+
+A session begins with a handshake that carries the client's capabilities, modes, and displays. The Rust Windows client then sends JPEG frames with `frame.meta`: sequence, width, height, display id, region when it is in private mode, and capture time. The server remembers the latest frame and a small ring of per-sequence frame mappings.
+
+The mapping matters because screenshot pixels are not screen points. `desktop/internal/server/framemap.go` converts a pixel in a frame to a point on the virtual desktop, using the frame's display origin and point size (or the private region) and the frame size. A box start is adjusted by half a pixel, circles and points use the pixel centre, and a missing mapping falls back to one point per pixel. Both pointer actions and drawing verbs go through this conversion.
+
+The command path that starts after this is covered in [Request and planner flow](request-flow.md).
