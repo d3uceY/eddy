@@ -1,13 +1,33 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MemoryContents, OptionList, Settings, SpeechModelState } from "./types";
-import { Check, Field, NumberField, RangeField, Section, SelectField, TextField } from "./components";
+import { Button, CursorMark, GroupCard, Icon, type IconName, KeyCap, RangeControl, SelectPill, SpecRow, Toggle } from "./components";
 
 type Pane = "general" | "voice" | "models" | "safety" | "shortcuts" | "privacy" | "about";
-const PANES: { id: Pane; label: string }[] = [
-  { id: "general", label: "General" }, { id: "voice", label: "Voice" }, { id: "models", label: "Models" },
-  { id: "safety", label: "Safety" }, { id: "shortcuts", label: "Shortcuts" }, { id: "privacy", label: "Privacy" },
-  { id: "about", label: "About" },
+const PANES: { id: Pane; label: string; icon: IconName }[] = [
+  { id: "general", label: "General", icon: "settings" },
+  { id: "voice", label: "Voice", icon: "microphone" },
+  { id: "models", label: "Models", icon: "cpu" },
+  { id: "safety", label: "Safety", icon: "shieldCheck" },
+  { id: "shortcuts", label: "Shortcuts", icon: "keyboard" },
+  { id: "privacy", label: "Privacy", icon: "eyeOff" },
+  { id: "about", label: "About", icon: "info" },
 ];
+const COPY: Record<Pane, { title: string; sub: string }> = {
+  general: { title: "General", sub: "How Eddy acts day to day." },
+  voice: { title: "Voice", sub: "How Eddy listens and speaks." },
+  models: { title: "Models", sub: "Choose how Eddy thinks." },
+  safety: { title: "Safety", sub: "Decide what Eddy can do on its own." },
+  shortcuts: { title: "Shortcuts", sub: "Keys for talking, opening the box and stopping." },
+  privacy: { title: "Privacy", sub: "What Eddy sees and what it remembers." },
+  about: { title: "About", sub: "Version and app info." },
+};
+const SPEECH_NOTES: Record<string, string> = {
+  "parakeet:v3": "Recommended.",
+  "canary:180m-flash": "Fast. Fewer languages.",
+  "whisper:small": "Lightweight. 99 languages.",
+  "whisper:turbo": "Accurate. Uses more memory.",
+};
+function nice(value: string): string { return value ? value[0].toUpperCase() + value.slice(1) : value; }
 
 interface Props {
   draft: Settings;
@@ -28,11 +48,14 @@ interface Props {
   onRunOnboarding: () => void;
   onReset: () => void;
   onDiagnostic: () => Promise<string>;
+  busy: boolean;
+  onSave: () => void;
 }
 
 export default function SettingsView(props: Props) {
-  const { draft, options, keyPresent, onChange } = props;
+  const { draft, options, onChange, keyPresent } = props;
   const [pane, setPane] = useState<Pane>("general");
+  const paneRef = useRef<HTMLElement>(null);
   const [account, setAccount] = useState(options.key_accounts[0] ?? "OPENAI_API_KEY");
   const [keyValue, setKeyValue] = useState("");
   const [noteApp, setNoteApp] = useState("");
@@ -40,207 +63,276 @@ export default function SettingsView(props: Props) {
   const [report, setReport] = useState("");
   const [speechBusy, setSpeechBusy] = useState("");
   const installSpeech = async (id: string) => { setSpeechBusy(id); try { await props.onInstallSpeechModel(id); } finally { setSpeechBusy(""); } };
-
+  useEffect(() => { paneRef.current?.scrollTo({ top: 0 }); }, [pane]);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...draft, [key]: value });
-  const modeOptions = options.modes.filter((m) => m !== "drive" || draft.drive_consent).map((m) => ({ value: m, label: m }));
+  const modeOptions = options.modes.filter((m) => m !== "drive" || draft.drive_consent).map((m) => ({ value: m as Settings["mode"], label: nice(m) }));
   const providerOptions = options.providers.map((p) => ({ value: p.name, label: p.name }));
+  const countdownOptions = Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: `${i + 1} sec` }));
+  const languageOptions = options.voice_languages.map((l) => ({ value: l.code, label: l.name }));
+  const speechOptions = [{ value: "", label: "Cloud" }, ...options.speech_models.map((m) => ({ value: m.id, label: m.name }))];
+  const voiceEngineOptions: { value: Settings["voice_engine"]; label: string }[] = options.voice_engines.map((e) => ({ value: e as Settings["voice_engine"], label: e === "system" ? "On this PC" : "OpenAI (cloud)" }));
+  const pointerOptions = options.pointer_tolerances.map((p) => ({ value: p as Settings["pointer_tolerance"], label: nice(p) }));
+  const cursorSpeedOptions = options.cursor_speeds.map((s) => ({ value: s as Settings["cursor_speed"], label: nice(s) }));
+  const notes = draft.app_notes ?? {};
+  const isDemo = draft.provider === "Demo";
+  const providerHint = options.providers.find((p) => p.name === draft.provider)?.key_hint ?? "";
 
-  const brain = (
-    <>
-      <TextField label="Brain URL" value={draft.brain_url} onChange={(v) => set("brain_url", v)} hint="ws://127.0.0.1:8765/v1/session — loopback only in this preview." />
-      <Check label="Start the brain automatically" checked={draft.auto_start_brain} onChange={(v) => set("auto_start_brain", v)} hint="When on, Eddy starts its Go server and Rust sidecar at launch." />
-      <SelectField label="Provider" value={draft.provider} options={providerOptions} onChange={(name) => {
-        const p = options.providers.find((x) => x.name === name);
-        onChange({ ...draft, provider: name, model: p?.default_model ?? draft.model });
-      }} />
-      <TextField label="Model" value={draft.model} onChange={(v) => set("model", v)} />
-      <p className="hint">{options.providers.find((p) => p.name === draft.provider)?.key_hint} · This phase ships the offline Demo planner only.</p>
-    </>
-  );
+  const safetyRows = (<>
+    <SpecRow icon="shieldCheck" label="Ask before risky actions" hint="Sending, deleting, paying or entering a password." control={<Toggle checked={draft.confirm_risky} onChange={(v) => set("confirm_risky", v)} label="Ask before risky actions" />} />
+    <SpecRow icon="clock" label="Wait time" hint="How long Eddy waits for your answer." control={<SelectPill ariaLabel="Wait time" value={String(draft.countdown)} options={countdownOptions} onChange={(v) => set("countdown", Number(v))} />} />
+    <SpecRow icon="shieldCheck" label="Allow Drive mode" hint="Uses your real mouse and keyboard." control={<Toggle checked={draft.drive_consent} onChange={(v) => set("drive_consent", v)} label="Allow Drive mode" />} />
+    <SpecRow icon="pointer" label="Stop everything" hint="Always on." control={<span className="keys"><KeyCap>Esc</KeyCap><KeyCap>Esc</KeyCap></span>} />
+    <SpecRow icon="mouse" label="Pointer tolerance" hint="How much your pointer can move before Eddy pauses." control={<SelectPill ariaLabel="Pointer tolerance" value={draft.pointer_tolerance} options={pointerOptions} onChange={(v) => set("pointer_tolerance", v)} />} />
+  </>);
 
-  const safety = (
-    <>
-      <Check label="Ask before sending, deleting, paying or entering a password" checked={draft.confirm_risky} onChange={(v) => set("confirm_risky", v)} hint="Off: it still asks before quitting an app or closing a window or tab." />
-      <NumberField label="Countdown (seconds)" value={draft.countdown} min={1} max={10} onChange={(v) => set("countdown", Math.min(10, Math.max(1, v || 1)))} hint="How long a confirmation waits. If you do not choose Now, Eddy does not do it." />
-      <Check label="Allow Drive mode" checked={draft.drive_consent} onChange={(v) => set("drive_consent", v)} hint="Drive uses the real mouse and keyboard. Press Esc twice to stop." />
-      <Field label="Stop"><span>Esc twice, always on</span></Field>
-      <SelectField label="Pointer tolerance" value={draft.pointer_tolerance} options={options.pointer_tolerances.map((p) => ({ value: p as Settings["pointer_tolerance"], label: p }))} onChange={(v) => set("pointer_tolerance", v)} hint="Only pointer motion changes this: a click, key, scroll or drag interrupts in every tolerance." />
-    </>
+  const general = (
+    <div className="pane-body">
+      <div className="gen-grid">
+        <div className="gen-col">
+          <GroupCard title="Behaviour" icon="settings">
+            <SpecRow icon="pointer" label="Input mode" hint="Shows each step. Nothing is clicked." control={<SelectPill ariaLabel="Input mode" value={draft.mode} options={modeOptions} onChange={(v) => set("mode", v)} />} />
+            <SpecRow icon="clock" label="Speed" hint="How long Eddy waits after each step." control={<RangeControl value={draft.speed} onChange={(v) => set("speed", v)} min={0} max={1} step={0.5} label="Speed" format={(v) => v.toFixed(1)} />} />
+            <SpecRow icon="eye" label="Show the buddy" hint="Keep Eddy's cursor visible." control={<Toggle checked={draft.show_buddy} onChange={(v) => set("show_buddy", v)} label="Show the buddy" />} />
+            <SpecRow icon="mouse" label="Follow my cursor when idle" control={<Toggle checked={draft.follow_cursor} onChange={(v) => set("follow_cursor", v)} label="Follow my cursor when idle" />} />
+          </GroupCard>
+          <GroupCard title="Drawing on screen" icon="pen">
+            <SpecRow icon="pen" label="Let Eddy draw on my screen" hint="Boxes, arrows and notes stay until Esc." control={<Toggle checked={draft.drawing_on} onChange={(v) => set("drawing_on", v)} label="Let Eddy draw on my screen" />} />
+            <SpecRow icon="eye" label="Let Eddy see its drawings" control={<Toggle checked={draft.drawings_visible} onChange={(v) => set("drawings_visible", v)} label="Let Eddy see its drawings" />} />
+            <SpecRow icon="pointer" label="Pointer speed" control={<SelectPill ariaLabel="Pointer speed" value={draft.cursor_speed} options={cursorSpeedOptions} onChange={(v) => set("cursor_speed", v)} />} />
+          </GroupCard>
+        </div>
+        <div className="gen-col">
+          <GroupCard title="Safety" icon="shieldCheck">{safetyRows}</GroupCard>
+          <GroupCard title="Startup" icon="power">
+            <SpecRow icon="power" label="Open Eddy at login" control={<Toggle checked={draft.launch_at_login} onChange={(v) => set("launch_at_login", v)} label="Open Eddy at login" />} />
+          </GroupCard>
+          <GroupCard title="Setup" icon="refresh">
+            <div className="setup-line"><strong>Need the steps again?</strong><Button tone="quiet" onClick={props.onRunOnboarding}>Run setup again</Button></div>
+          </GroupCard>
+        </div>
+      </div>
+    </div>
   );
 
   const voice = (
-    <>
-      <Section title="Voice">
-        <TextField label="Microphone UID" value={draft.microphone_uid} onChange={(v) => set("microphone_uid", v)} placeholder="System default" hint="Leave blank for the system default. An unplugged choice falls back to the default." />
-        <p className="hint">Format: 24 kHz mono, 40 ms chunks.</p>
-      </Section>
-      <Section title="Speech to text">
-        <Check label="Voice stays on this PC" checked={draft.voice_local} onChange={(v) => set("voice_local", v)} hint="A loopback Whisper server turns speech into text locally; Live mode stays off while this or an on-device model is selected." />
-        <SelectField label="Language" value={draft.voice_language} options={options.voice_languages.map((l) => ({ value: l.code, label: l.name }))} onChange={(v) => set("voice_language", v)} hint="The language you speak. Commands stay English." />
-        <SelectField label="Speech recognition" value={draft.speech_model} options={[{ value: "", label: "Cloud" }, ...options.speech_models.map((m) => ({ value: m.id, label: m.name + " (on this PC)" }))]} onChange={(v) => set("speech_model", v)} />
-        <p className="hint">Models are downloaded on demand from their pinned Hugging Face revision, checked by SHA-256, and saved in the user profile. They are not part of the app.</p>
-        <ul>
-          {(options.speech_models ?? []).map((m) => {
-            const state = (props.speechModels ?? []).find((s) => s.id === m.id);
-            return (
-              <li key={m.id}>{m.name} — {m.size}: {m.note}{" "}
-                {state?.installed ? <strong>Ready</strong> : (
-                  <button type="button" disabled={speechBusy !== ""} onClick={() => installSpeech(m.id)}>{speechBusy === m.id ? "Downloading…" : "Download"}</button>
-                )}
-                {state?.problem ? <span> — {state.problem}</span> : null}
-              </li>
-            );
-          })}
-        </ul>
-      </Section>
-      <Section title="Spoken replies">
-        <Check label="Speak replies" checked={draft.voice_on} onChange={(v) => set("voice_on", v)} hint="Off by default. Answers are always written on screen." />
-        <SelectField label="Voice engine" value={draft.voice_engine} options={options.voice_engines.map((e) => ({ value: e as Settings["voice_engine"], label: e === "system" ? "On this PC" : "OpenAI (cloud)" }))} onChange={(v) => set("voice_engine", v)} />
-        <TextField label="Voice" value={draft.voice_name} onChange={(v) => set("voice_name", v)} placeholder="Default" hint="System voice id or an OpenAI voice: alloy, ash, coral, echo, fable, nova, onyx, sage, shimmer." />
-        <RangeField label="Rate" value={draft.voice_rate} min={0} max={1} step={0.05} onChange={(v) => set("voice_rate", v)} />
-        <button type="button" onClick={() => props.onTestVoice()} disabled={!draft.voice_on}>Play a test reply</button>
-      </Section>
-      <Section title="Live">
-        <TextField label="Live provider" value={draft.live_provider} onChange={(v) => set("live_provider", v)} placeholder="gemini-live:..." hint="The Live provider is stored for parity. Live mode itself is not available in this preview." />
-      </Section>
-    </>
+    <div className="pane-body">
+      <div className="voice-grid">
+        <div className="voice-col">
+          <GroupCard title="Microphone" icon="microphone">
+            <SpecRow icon="microphone" label="Device" hint="Leave blank for the default." control={<input className="field-input" aria-label="Device" placeholder="System default" value={draft.microphone_uid} onChange={(e) => set("microphone_uid", e.target.value)} />} />
+          </GroupCard>
+          <GroupCard title="Speech to text" icon="microphone">
+            <SpecRow icon="lock" label="Voice stays on this PC" control={<Toggle checked={draft.voice_local} onChange={(v) => set("voice_local", v)} label="Voice stays on this PC" />} />
+            <SpecRow icon="list" label="Language" hint="The language you speak." control={<SelectPill ariaLabel="Language" value={draft.voice_language} options={languageOptions} onChange={(v) => set("voice_language", v)} />} />
+            <SpecRow icon="cloud" label="Speech recognition" hint="Choose how speech becomes text." control={<SelectPill ariaLabel="Speech recognition" value={draft.speech_model} options={speechOptions} onChange={(v) => set("speech_model", v)} />} />
+            <div className="speech-models">
+              <div className="speech-models-head"><span className="kicker">Speech models</span></div>
+              <div className="speech-grid">
+                {options.speech_models.map((m) => {
+                  const state = props.speechModels.find((s) => s.id === m.id);
+                  return (
+                    <div className="speech-model" key={m.id}>
+                      <div className="speech-top"><span className="speech-name">{m.name}</span><span className="speech-size">{m.size}</span></div>
+                      <p>{SPEECH_NOTES[m.id] ?? m.note}</p>
+                      {state?.problem ? <p className="speech-problem">{state.problem}</p> : null}
+                      <div className="speech-foot">{state?.installed ? <span className="speech-ready"><i />Ready</span> : <button type="button" className="mini-link" disabled={speechBusy !== ""} onClick={() => installSpeech(m.id)}>{speechBusy === m.id ? "Downloading..." : "Download"}</button>}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </GroupCard>
+        </div>
+        <div className="voice-col">
+          <GroupCard title="Spoken replies" icon="volume">
+            <SpecRow icon="volume" label="Speak replies" hint="Read answers aloud. They always appear on screen." control={<Toggle checked={draft.voice_on} onChange={(v) => set("voice_on", v)} label="Speak replies" />} />
+            <SpecRow icon="cpu" label="Where replies play" control={<SelectPill ariaLabel="Where replies play" value={draft.voice_engine} options={voiceEngineOptions} onChange={(v) => set("voice_engine", v)} />} />
+            <SpecRow icon="microphone" label="Voice" hint="Leave blank for the default voice." control={<input className="field-input" aria-label="Voice" placeholder="Default" value={draft.voice_name} onChange={(e) => set("voice_name", e.target.value)} />} />
+            <SpecRow icon="clock" label="Rate" control={<RangeControl value={draft.voice_rate} onChange={(v) => set("voice_rate", v)} min={0} max={1} step={0.05} label="Rate" format={(v) => v.toFixed(2)} />} />
+            <div className="test-reply">{draft.voice_on ? null : <span>Turn Speak replies on to try it.</span>}<Button tone="quiet" disabled={!draft.voice_on} onClick={() => { void props.onTestVoice(); }}>Play a test reply</Button></div>
+          </GroupCard>
+          <GroupCard title="Live" icon="sun"><p className="live-note">Live mode is not available yet.</p></GroupCard>
+        </div>
+      </div>
+    </div>
   );
 
   const models = (
-    <>
-      <Section title="Brain">{brain}</Section>
-      <Section title="Safety checker (decider)">
-        <TextField label="Decider" value={draft.decider} onChange={(v) => set("decider", v)} placeholder="local" hint="local = offline heuristic. openai:gpt-6-luna = hosted OpenAI Decisions API. structured:<provider spec> = JSON decision via any bundled provider. jev[:model] / nemotron[:model] = TypeSafe/NVIDIA System One. gemini-decision[:model] / gemini:<model> = Google Gemini Decisions." />
-      </Section>
-      <Section title="API keys">
-        <SelectField label="Key" value={account} options={options.key_accounts.map((a) => ({ value: a, label: a }))} onChange={(v) => { setAccount(v); setKeyValue(""); }} />
-        {keyPresent[account] ? (
-          <>
-            <p>Saved — encrypted with Windows DPAPI in the separate secrets file, not in config.json.</p>
-            <button type="button" onClick={() => props.onClearKey(account)}>Clear saved key</button>
-          </>
-        ) : (
-          <>
-            <TextField label="Paste the key" type="password" value={keyValue} onChange={setKeyValue} placeholder="Paste the key" />
-            <button type="button" disabled={!keyValue.trim()} onClick={async () => { await props.onSaveKey(account, keyValue); setKeyValue(""); }}>Save</button>
-          </>
-        )}
-        <p className="hint">Keys are never written to config.json. Hosted planners use the bundled Python provider bridge with only the selected provider key; the offline Demo needs no key.</p>
-      </Section>
-    </>
+    <div className="pane-body">
+      <div className="models-simple">
+        <GroupCard title="Planner" icon="cpu">
+          <div className="model-choice">
+            <span className="model-mark"><CursorMark size="md" /></span>
+            <div className="model-name"><h2>{draft.provider}</h2><p>{isDemo ? "Try it without a key." : providerHint || "Using your planner."}</p></div>
+            <SelectPill ariaLabel="Planner" value={draft.provider} options={providerOptions} onChange={(name) => { const p = options.providers.find((x) => x.name === name); onChange({ ...draft, provider: name, model: p?.default_model ?? draft.model }); }} />
+          </div>
+          <div className="model-check"><Icon name="check" size={18} /><span>{isDemo ? "Shows what Eddy would do. It never clicks or types." : `Using ${draft.model}.`}</span></div>
+        </GroupCard>
+        <details className="advanced">
+          <summary>Advanced settings</summary>
+          <div className="advanced-body">
+            <div className="advanced-grid">
+              <GroupCard title="Connection" icon="server">
+                <SpecRow icon="server" label="Brain URL" control={<input className="field-input mono" aria-label="Brain URL" value={draft.brain_url} onChange={(e) => set("brain_url", e.target.value)} />} />
+                <SpecRow icon="power" label="Start the brain automatically" control={<Toggle checked={draft.auto_start_brain} onChange={(v) => set("auto_start_brain", v)} label="Start the brain automatically" />} />
+                <SpecRow icon="cpu" label="Model" control={<input className="field-input" aria-label="Model" value={draft.model} onChange={(e) => set("model", e.target.value)} />} />
+                <SpecRow icon="shieldCheck" label="Decider" control={<input className="field-input" aria-label="Decider" placeholder="local" value={draft.decider} onChange={(e) => set("decider", e.target.value)} />} />
+              </GroupCard>
+              <GroupCard title="API keys" icon="key">
+                <div className="api-body">
+                  <div><div className="api-field-label">Account</div><SelectPill ariaLabel="Key account" value={account} options={options.key_accounts.map((a) => ({ value: a, label: a }))} onChange={(v) => { setAccount(v); setKeyValue(""); }} /></div>
+                  {keyPresent[account] ? (
+                    <div className="api-saved"><span className="dot good" /><span>Saved on this PC.</span><button type="button" className="textlink" onClick={() => { void props.onClearKey(account); }}>Clear saved key</button></div>
+                  ) : (
+                    <div><div className="api-field-label">Key</div><div className="api-form-row"><input type="password" className="field-input" aria-label="Key" placeholder="Paste the key" value={keyValue} onChange={(e) => setKeyValue(e.target.value)} /><Button disabled={!keyValue.trim()} onClick={async () => { await props.onSaveKey(account, keyValue); setKeyValue(""); }}>Save</Button></div></div>
+                  )}
+                  <p className="api-note">Stored on this PC. Never included in a report.</p>
+                  {props.configPath ? <p className="api-config">{props.configPath}</p> : null}
+                </div>
+              </GroupCard>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
   );
 
-  const general = (
-    <>
-      <Section title="Behaviour">
-        <SelectField label="Input mode" value={draft.mode} options={modeOptions} onChange={(v) => set("mode", v)} hint="Dry-run plans and posts nothing. Background acts only in one target app. Drive uses the real mouse and keyboard. Guide explains and points, never acts." />
-        <RangeField label="Speed" value={draft.speed} min={0} max={1} step={0.5} onChange={(v) => set("speed", v)} hint="Careful waits for the screen to settle after every step." />
-        <Check label="Show the buddy" checked={draft.show_buddy} onChange={(v) => set("show_buddy", v)} />
-        <Check label="Follow my cursor when idle" checked={draft.follow_cursor} onChange={(v) => set("follow_cursor", v)} />
-      </Section>
-      <Section title="Drawing on screen">
-        <Check label="Let Eddy draw on my screen" checked={draft.drawing_on} onChange={(v) => set("drawing_on", v)} hint="Boxes, arrows, numbered steps, notes and written answers. Esc clears them." />
-        <Check label="Let the model see its drawings" checked={draft.drawings_visible} onChange={(v) => set("drawings_visible", v)} />
-        <SelectField label="Pointer speed" value={draft.cursor_speed} options={options.cursor_speeds.map((s) => ({ value: s as Settings["cursor_speed"], label: s }))} onChange={(v) => set("cursor_speed", v)} />
-      </Section>
-      <Section title="Startup">
-        <Check label="Open Eddy at login" checked={draft.launch_at_login} onChange={(v) => set("launch_at_login", v)} />
-        <Check label="Check for updates once a day" checked={draft.update_daily} onChange={(v) => set("update_daily", v)} hint="Off by default. Updates are not implemented in this preview." />
-      </Section>
-      <Section title="Safety">{safety}</Section>
-      <Section title="Brain">{brain}</Section>
-      <Section title="Setup"><button type="button" onClick={props.onRunOnboarding}>Run onboarding again</button></Section>
-    </>
+  const safety = (
+    <div className="pane-body">
+      <div className="safety-grid">
+        <div className="safety-main"><GroupCard title="Rules" icon="shieldCheck">{safetyRows}</GroupCard></div>
+        <aside className="stop-card">
+          <span className="kicker">Quick stop</span>
+          <div className="stop-keys"><KeyCap>Esc</KeyCap><KeyCap>Esc</KeyCap></div>
+          <h2>Esc twice stops everything.</h2>
+          <p>In every mode. From any app.</p>
+        </aside>
+      </div>
+    </div>
   );
 
   const shortcuts = (
-    <Section title="Keys">
-      <TextField label="Push to talk (hold)" value={draft.shortcuts.talk} onChange={(v) => set("shortcuts", { ...draft.shortcuts, talk: v })} />
-      <TextField label="Open the command box" value={draft.shortcuts.open} onChange={(v) => set("shortcuts", { ...draft.shortcuts, open: v })} placeholder="Ctrl+Shift+Space" />
-      <Field label="Stop everything"><span>Esc Esc</span></Field>
-      <TextField label="Also stop with" value={draft.shortcuts.stop} onChange={(v) => set("shortcuts", { ...draft.shortcuts, stop: v })} placeholder="Not set" />
-      <Field label="Confirm / cancel"><span>Return / Esc</span></Field>
-      <button type="button" onClick={() => set("shortcuts", { ...draft.shortcuts, talk: "Ctrl+Space" })}>Restore Ctrl+Space</button>
-      <button type="button" onClick={() => set("shortcuts", { ...draft.shortcuts, open: "Ctrl+Shift+Space" })}>Restore Ctrl+Shift+Space</button>
-      <p className="hint">Esc twice always stops everything and cannot be changed. Open and Stop shortcuts are registered globally while Eddy runs. Closing the window hides it to the tray; the Open shortcut or tray menu brings it back. Hold-to-talk starts one Windows System.Speech dictation pass; the recognized text is submitted as a task.</p>
-    </Section>
+    <div className="pane-body">
+      <div className="shortcuts-grid">
+        <div className="shortcuts-main">
+          <GroupCard title="Keys" icon="keyboard">
+            <SpecRow icon="keyboard" label="Push to talk (hold)" control={<input className="shortcut-input" style={{ width: `${Math.max(11, draft.shortcuts.talk.length + 2)}ch` }} aria-label="Push to talk" value={draft.shortcuts.talk} onChange={(e) => set("shortcuts", { ...draft.shortcuts, talk: e.target.value })} />} />
+            <SpecRow icon="list" label="Open the command box" control={<input className="shortcut-input" style={{ width: `${Math.max(17, draft.shortcuts.open.length + 2)}ch` }} aria-label="Open the command box" value={draft.shortcuts.open} onChange={(e) => set("shortcuts", { ...draft.shortcuts, open: e.target.value })} placeholder="Ctrl+Shift+Space" />} />
+            <SpecRow icon="shieldCheck" label="Stop everything" hint="Always on." control={<span className="keys"><KeyCap>Esc</KeyCap><KeyCap>Esc</KeyCap></span>} />
+            <SpecRow icon="power" label="Also stop with" control={<input className="shortcut-input" style={{ width: `${Math.max(9, (draft.shortcuts.stop || "Not set").length + 2)}ch` }} aria-label="Also stop with" value={draft.shortcuts.stop} onChange={(e) => set("shortcuts", { ...draft.shortcuts, stop: e.target.value })} placeholder="Not set" />} />
+            <SpecRow icon="check" label="Confirm / cancel" control={<span className="keys"><KeyCap>Return</KeyCap><span className="slash">/</span><KeyCap>Esc</KeyCap></span>} />
+            <div className="shortcut-actions"><Button tone="ghost" onClick={() => set("shortcuts", { ...draft.shortcuts, talk: "Ctrl+Space" })}>Restore Ctrl+Space</Button><Button tone="ghost" onClick={() => set("shortcuts", { ...draft.shortcuts, open: "Ctrl+Shift+Space" })}>Restore Ctrl+Shift+Space</Button></div>
+          </GroupCard>
+        </div>
+        <aside className="shortcut-help">
+          <p className="kicker">Good to know</p>
+          <h2>Closing the window doesn’t stop the shortcuts.</h2>
+          <p>Eddy moves to the tray. Use the Open shortcut or the tray menu to bring it back.</p>
+        </aside>
+      </div>
+    </div>
   );
 
-  const notes = draft.app_notes ?? {};
   const privacy = (
-    <>
-      <Section title="What leaves your PC">
-        <SelectField label="Share" value={draft.capture_mode} options={[{ value: "screen", label: "Whole screen" }, { value: "app", label: "Private mode: one app" }]} onChange={(v) => set("capture_mode", v as Settings["capture_mode"])} />
-        {draft.capture_mode === "app" && <TextField label="App to share" value={draft.private_app} onChange={(v) => set("private_app", v)} placeholder="e.g. notepad" />}
-        <p className="hint">Private mode streams only that app's windows, blacking out the rest; Eddy reads and acts in that app only.</p>
-      </Section>
-      <Section title="What the model sees">
-        <Check label="Let the model see Eddy" checked={draft.let_model_see_eddy} onChange={(v) => set("let_model_see_eddy", v)} hint="Off: Eddy's windows are hidden from capture by the Windows client." />
-        <Check label="Use the Rust Windows client for real screen capture" checked={draft.use_rust_client} onChange={(v) => set("use_rust_client", v)} hint="On: each Run starts the Rust Windows capture/input client against the local Go brain. Frames stay on this PC. Off: the offline Demo client sends only a generated frame." />
-        <Check label="Remember my recent tasks and preferences" checked={draft.memory_enabled} onChange={(v) => set("memory_enabled", v)} hint="Recent tasks and stated preferences are stored locally in memory.json and sent only in the planner prompt." />
-        {(props.memory.tasks.length > 0 || props.memory.preferences.length > 0) ? (
-          <div className="note-group">
-            <strong>Stored memory</strong>
-            <ul>
-              {props.memory.preferences.map((e, i) => <li key={"pref" + i}>Preference: {e.text}</li>)}
-              {props.memory.tasks.map((e, i) => <li key={"task" + i}>Task: {e.text}</li>)}
-            </ul>
-            <button type="button" onClick={() => props.onClearMemory()}>Clear memory</button>
-          </div>
-        ) : <p className="hint">No remembered tasks or preferences.</p>}
-      </Section>
-      <Section title="Notes for one app">
-        <p className="hint">Notes are sent only while that app is the one Eddy works in or the one in front. They never turn confirmations off.</p>
-        {Object.entries(notes).length === 0 && <p>No app notes.</p>}
-        {Object.entries(notes).sort(([a], [b]) => a.localeCompare(b)).map(([appName, list]) => (
-          <div className="note-group" key={appName}>
-            <strong>{appName}</strong>
-            <ul>{(list ?? []).map((n, i) => <li key={i}>{n}</li>)}</ul>
-            <button type="button" onClick={() => props.onRemoveNotes(appName)}>Remove all notes</button>
-          </div>
-        ))}
-        <TextField label="App" value={noteApp} onChange={setNoteApp} placeholder="App name (for example Notepad)" />
-        <TextField label="Note" value={noteText} onChange={setNoteText} placeholder="One line, up to 200 characters" />
-        <button type="button" disabled={!noteApp.trim() || !noteText.trim()} onClick={async () => { await props.onAddNote(noteApp, noteText); setNoteText(""); }}>Add note</button>
-      </Section>
-      <Section title="Permissions">
-        <p>Screen capture, UI Automation and input hooks are provided by the Rust Windows client. This preview uses the in-process Demo client and does not capture the screen. Windows itself does not use macOS Screen Recording or Accessibility prompts.</p>
-      </Section>
-    </>
+    <div className="pane-body">
+      <div className="privacy-grid">
+        <div className="privacy-col">
+          <GroupCard title="What leaves your PC" icon="eye">
+            <SpecRow icon="screen" label="Share" hint="Private mode shares only one app." control={<SelectPill ariaLabel="Share" value={draft.capture_mode} options={[{ value: "screen", label: "Whole screen" }, { value: "app", label: "Private mode: one app" }]} onChange={(v) => set("capture_mode", v as Settings["capture_mode"])} />} />
+            {draft.capture_mode === "app" ? <SpecRow icon="screen" label="App to share" control={<input className="field-input" aria-label="App to share" value={draft.private_app} onChange={(e) => set("private_app", e.target.value)} placeholder="e.g. Notepad" />} /> : null}
+          </GroupCard>
+          <GroupCard title="What Eddy can see" icon="eyeOff">
+            <SpecRow icon="eyeOff" label="Show Eddy its own window" hint="Off: Eddy's window stays hidden." control={<Toggle checked={draft.let_model_see_eddy} onChange={(v) => set("let_model_see_eddy", v)} label="Show Eddy its own window" />} />
+            <SpecRow icon="screen" label="See my screen in real time" hint="Only while a task runs. Stays on this PC." control={<Toggle checked={draft.use_rust_client} onChange={(v) => set("use_rust_client", v)} label="See my screen in real time" />} />
+            <SpecRow icon="history" label="Remember my recent tasks and preferences" control={<Toggle checked={draft.memory_enabled} onChange={(v) => set("memory_enabled", v)} label="Remember my recent tasks and preferences" />} />
+            {(props.memory.tasks.length > 0 || props.memory.preferences.length > 0) ? (
+              <div className="memory-box">
+                <div className="memory-head"><strong>Stored memory</strong><button type="button" className="textlink" onClick={() => { void props.onClearMemory(); }}>Clear memory</button></div>
+                <ul className="memory-list">
+                  {props.memory.preferences.map((e, i) => <li key={"pref" + i}><span className="memory-kind">Preference</span><span>{e.text}</span></li>)}
+                  {props.memory.tasks.map((e, i) => <li key={"task" + i}><span className="memory-kind">Task</span><span>{e.text}</span></li>)}
+                </ul>
+              </div>
+            ) : <p className="memory-empty">No remembered tasks or preferences.</p>}
+          </GroupCard>
+        </div>
+        <div className="privacy-col">
+          <GroupCard title="Notes for one app" icon="list">
+            <div className="notes-body">
+              <p className="notes-intro">Notes apply in that app only. They never turn off confirmations.</p>
+              {Object.entries(notes).length === 0 ? <p className="notes-empty">No notes yet.</p> : Object.entries(notes).sort(([a], [b]) => a.localeCompare(b)).map(([appName, list]) => (
+                <div className="note-card" key={appName}>
+                  <div className="note-head"><span className="note-title">{appName}</span><button type="button" className="textlink" onClick={() => { void props.onRemoveNotes(appName); }}>Remove all notes</button></div>
+                  <ul>{(list ?? []).map((n, i) => <li key={i}>{n}</li>)}</ul>
+                </div>
+              ))}
+              <div className="note-form">
+                <label className="note-field"><span>App</span><input className="field-input" aria-label="App" placeholder="e.g. Notepad" value={noteApp} onChange={(e) => setNoteApp(e.target.value)} /></label>
+                <label className="note-field"><span>Note</span><input className="field-input" aria-label="Note" placeholder="One line, up to 200 characters" value={noteText} onChange={(e) => setNoteText(e.target.value)} /></label>
+              </div>
+              <div className="note-add"><button type="button" className="textlink" disabled={!noteApp.trim() || !noteText.trim()} onClick={async () => { await props.onAddNote(noteApp, noteText); setNoteText(""); }}>Add note</button><span className="note-help">Notes stay on this PC.</span></div>
+            </div>
+          </GroupCard>
+        </div>
+      </div>
+    </div>
   );
 
   const about = (
-    <>
-      <Section title="Eddy">
-        <p><strong>Eddy {props.version}</strong> — Windows port, open source, model-agnostic.</p>
-        <p className="hint">Config: {props.configPath || "(unavailable)"}</p>
-      </Section>
-      <Section title="Something not working?">
-        <button type="button" onClick={async () => { const r = await props.onDiagnostic(); setReport(r); try { await navigator.clipboard.writeText(r); } catch { /* clipboard can be unavailable */ } }}>Copy a report</button>
-        {report ? <pre className="report">{report}</pre> : <p className="hint">Copies versions, paths, status and counts — never API keys.</p>}
-      </Section>
-      <Section title="Window">
-        <button type="button" onClick={props.onReset}>Reset settings</button>
-        <p className="hint">Closing the window hides Eddy. Launch it again to show the same window; use Quit to stop the brain and sidecar.</p>
-      </Section>
-    </>
+    <div className="pane-body">
+      <div className="about-grid">
+        <section className="about-hero">
+          <div className="about-brand"><div className="about-mark"><CursorMark size="lg" /></div><div className="about-word"><h2>Eddy</h2><p>The cursor that does what you ask.</p></div></div>
+          <p className="about-line">Turns what you ask into clicks and typing.</p>
+          <div className="about-facts">
+            <div className="about-fact"><span>Version</span><strong>{props.version}</strong></div>
+            <div className="about-fact"><span>Platform</span><strong>Windows</strong></div>
+            <div className="about-fact"><span>License</span><strong>MIT</strong></div>
+          </div>
+        </section>
+        <div className="about-right">
+          <GroupCard title="Something not working?" icon="shieldCheck">
+            <div className="diag-body">
+              <div className="diag-actions"><Button tone="ghost" onClick={async () => { const r = await props.onDiagnostic(); setReport(r); try { await navigator.clipboard.writeText(r); } catch { /* clipboard can be unavailable */ } }}>Copy a report</Button><span className="diag-safe"><span className="dot good" />No API keys</span></div>
+              {report ? <pre className="report">{report}</pre> : null}
+            </div>
+          </GroupCard>
+          <GroupCard title="Window" icon="screen">
+            <div className="window-body"><p>Closing the window hides Eddy. Use Quit to stop it completely.</p><div className="window-actions"><Button tone="danger" onClick={props.onReset}>Reset settings</Button></div></div>
+          </GroupCard>
+        </div>
+      </div>
+    </div>
   );
 
+  const meta = COPY[pane];
   return (
-    <div className="settings-layout">
-      <nav className="settings-nav" aria-label="Settings sections">
-        {PANES.map((p) => <button type="button" key={p.id} className={pane === p.id ? "active" : ""} onClick={() => setPane(p.id)}>{p.label}</button>)}
-      </nav>
-      <div className="settings-pane">
-        <h2>{PANES.find((p) => p.id === pane)?.label}</h2>
+    <main className="settings-main">
+      <aside className="sidebar">
+        <h2 className="side-title">Settings</h2>
+        <p className="side-sub">Eddy on this PC</p>
+        <nav className="side-nav" aria-label="Settings sections">
+          {PANES.map((p) => (
+            <button type="button" key={p.id} className={`nav-item${pane === p.id ? " active" : ""}`} aria-current={pane === p.id ? "page" : undefined} onClick={() => setPane(p.id)}>
+              <Icon name={p.icon} size={20} /><span>{p.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="side-tip"><span className="kicker">Quick stop</span><div className="side-keys"><KeyCap>Esc</KeyCap><KeyCap>Esc</KeyCap></div><p>Press twice.</p></div>
+      </aside>
+      <section className="pane" ref={paneRef}>
+        <header className="pane-head">
+          <div><h1>{meta.title}</h1><p className="pane-sub">{meta.sub}</p></div>
+          {pane === "about" ? null : <div className="save-box"><span className="save-note">Nothing changes until you save.</span><Button onClick={props.onSave} disabled={props.busy}>Save settings</Button></div>}
+        </header>
         {pane === "general" && general}
         {pane === "voice" && voice}
         {pane === "models" && models}
-        {pane === "safety" && <Section title="Safety">{safety}</Section>}
+        {pane === "safety" && safety}
         {pane === "shortcuts" && shortcuts}
         {pane === "privacy" && privacy}
         {pane === "about" && about}
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }

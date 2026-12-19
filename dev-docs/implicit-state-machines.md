@@ -104,15 +104,15 @@ Hover is its own small state: `Overlay.hover` holds a shape `uid`; the tick reco
 
 ## 9. Backend process lifecycle
 
-`App` has no lifecycle enum. Running means `srv != nil`; the rest is inferred from nil or non-nil `brain`, `pybridge`, `control`, `clientCmd`, `backendCancel`, `backendURL`, `backendToken`, and the text in `backendNote` ([app.go](../desktop/app.go#L72-L105)). `GetSnapshot` turns this into `connected`, `unreachable`, or `off` ([app.go](../desktop/app.go#L461-L505)). The UI also accepts `starting`, which the backend never produces ([App.tsx](../desktop/frontend/src/App.tsx#L149-L162)).
+`App` has no lifecycle enum. Running means `srv != nil`; the rest is inferred from nil or non-nil `brain`, `pybridge`, `control`, `clientCmd`, `backendCancel`, `backendURL`, `backendToken`, and the text in `backendNote` ([app.go](../desktop/app.go#L72-L105)). `GetSnapshot` turns this into `connected`, `unreachable`, or `off` ([app.go](../desktop/app.go#L461-L505)). The UI also accepts `starting`, which the backend never produces ([App.tsx](../desktop/frontend/src/App.tsx#L17-L21)).
 
 `startBackendLocked` always stops the old backend first, then walks: sidecar → optional Python bridge → decider → server → control server → demo agent or persistent Rust client ([app.go](../desktop/app.go#L238-L416)). Backend-relevant settings changes, key saves/clears, and reset call the same restart path. Partial failures leave a half-populated backend plus a note. `stopBackendLocked` clears those fields; the overlay shapes and label are not reset by a restart.
 
 ## 10. Onboarding and the shell
 
-The root UI gate is `!draft.onboarded`: loading → onboarding → shell, with shell views `home` and `settings` ([App.tsx](../desktop/frontend/src/App.tsx#L133-L162)). The wizard adds `step` (0, 1, 2), a copied settings object `s`, an `understood` checkbox, and its own `busy` ([Onboarding.tsx](../desktop/frontend/src/Onboarding.tsx#L5-L57)). Skip saves `onboarded: true` and jumps to Settings. Finish saves `onboarded: true` and the Demo mode override.
+The root UI gate is `!draft.onboarded`: loading → onboarding → shell, with shell views `home` and `settings` ([App.tsx](../desktop/frontend/src/App.tsx#L229-L250)). The wizard adds `step` (0, 1, 2), a copied settings object `s`, an `understood` checkbox, and its own `busy` and `error` ([Onboarding.tsx](../desktop/frontend/src/Onboarding.tsx#L18-L30)). Skip saves `onboarded: true` and jumps to Settings. Finish saves `onboarded: true` and the Demo mode override.
 
-Two copies of the settings draft are live at once. The 900 ms snapshot poll updates `snap.settings` but never `draft`, so a server-side change is not reflected in an unsaved form. A save error during Finish is now shown by the wizard: `finishOnboarding` rethrows after setting the shell message, and [Onboarding.tsx](../desktop/frontend/src/Onboarding.tsx) catches it into a local error shown beside the Finish button ([App.tsx](../desktop/frontend/src/App.tsx#L18-L32), [App.tsx](../desktop/frontend/src/App.tsx#L81-L90)).
+Two copies of the settings draft are live at once. The 900 ms snapshot poll updates `snap.settings` but never `draft`, so a server-side change is not reflected in an unsaved form. A save error during Finish is now shown by the wizard: `finishOnboarding` rethrows after setting the shell message, and [Onboarding.tsx](../desktop/frontend/src/Onboarding.tsx) catches it into a local error shown beside the Finish button ([App.tsx](../desktop/frontend/src/App.tsx#L178-L181), [Onboarding.tsx](../desktop/frontend/src/Onboarding.tsx#L26-L31)).
 
 ## 11. Voice capture and speech installs
 

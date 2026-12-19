@@ -23,12 +23,12 @@ func main() {
 	app := NewApp()
 	err := wails.Run(&options.App{
 		Title:             "Eddy",
-		Width:             1000,
-		Height:            720,
-		MinWidth:          780,
-		MinHeight:         560,
+		Width:             1320,
+		Height:            900,
+		MinWidth:          1000,
+		MinHeight:         700,
 		AssetServer:       &assetserver.Options{Assets: assets},
-		BackgroundColour:  &options.RGBA{R: 244, G: 245, B: 247, A: 255},
+		BackgroundColour:  &options.RGBA{R: 243, G: 243, B: 241, A: 255},
 		OnStartup:         app.startup,
 		OnShutdown:        app.shutdown,
 		HideWindowOnClose: true,
