@@ -9,10 +9,14 @@ export default function Onboarding({ draft, options, onFinish, onOpenSettings }:
   const [s, setS] = useState<Settings>({ ...draft });
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const finish = async () => {
     setBusy(true);
-    try { await onFinish({ ...s, onboarded: true, mode: s.provider === "Demo" ? "dry-run" : s.mode }); } finally { setBusy(false); }
+    setError("");
+    try { await onFinish({ ...s, onboarded: true, mode: s.provider === "Demo" ? "dry-run" : s.mode }); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
   };
 
   return (
@@ -41,6 +45,7 @@ export default function Onboarding({ draft, options, onFinish, onOpenSettings }:
           <p>Dry-run is the safe default. Background can only act in one target app. Drive uses your real mouse and keyboard and needs explicit consent. Guide never acts. Esc twice always stops.</p>
           <p>You can change all of these in Settings after setup.</p>
           <label className="check"><input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} /><span>I understand the Demo planner never clicks or types.</span></label>
+          {error && <p className="error" role="alert">{error}</p>}
           <button type="button" disabled={!understood || busy} onClick={finish}>Finish setup</button>
           <button type="button" onClick={() => setStep(1)}>Back</button>
         </>}

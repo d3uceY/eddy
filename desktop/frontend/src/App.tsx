@@ -80,7 +80,7 @@ export default function App() {
 
   const finishOnboarding = async (next: Settings) => {
     try { applySaved(await call("SaveSettings", next)); setMessage("Setup complete."); await refreshSnap(); }
-    catch (e) { setMessage(errMessage(e)); }
+    catch (e) { setMessage(errMessage(e)); throw e; }
   };
 
   const skipOnboarding = async () => {
