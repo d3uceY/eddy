@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
+use eddy_gate::rules::reported_held;
 use eddy_gate::{Command as GateCommand, Platform, Rules, Verdict};
 use eddy_lines::{Elements, LineParser, parse_line};
 use serde_json::{Value, json};
@@ -128,7 +129,7 @@ fn handle(state: &mut State, req: &Value) -> Result<Value, String> {
                 rules.mode = mode.into();
             }
             if let Some(held) = string_array(req.get("held"))? {
-                rules.held = held.into_iter().collect();
+                rules.held = reported_held(Some(&held), windows_keys(req));
             }
             state.next += 1;
             let handle = format!("g{}", state.next);
@@ -139,7 +140,11 @@ fn handle(state: &mut State, req: &Value) -> Result<Value, String> {
         "gate_check" => {
             let handle = str_arg(req, "handle")?;
             let cmd = gate_command(req.get("command").ok_or("missing command")?)?;
-            let held = string_array(req.get("held"))?.unwrap_or_default();
+            // `held` is the client's report (client.state), not gate names:
+            // map ctrl/alt/win and mouse_left the same way WireGate does.
+            let held: Vec<String> = string_array(req.get("held"))?
+                .map(|names| reported_held(Some(&names), windows_keys(req)).into_iter().collect())
+                .unwrap_or_default();
             let gate = state.gates.get(handle).ok_or("unknown gate handle")?;
             let verdict = gate.rules.rule_check(&cmd, &held);
             let plain = verdict.as_ref().map(verdict_json).unwrap_or(Value::Null);
@@ -400,5 +405,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v["verdict"]["action"], "confirm");
+    }
+
+    #[test]
+    fn gate_check_normalizes_client_reported_held_names() {
+        let mut s = State::default();
+        let h = req(&mut s, json!({"op":"gate_new","platform":"windows"})).unwrap()["handle"].clone();
+        let v = req(
+            &mut s,
+            json!({"op":"gate_check","handle":h,"held":["ctrl"],"command":{"verb":"press","args":{"keys":["w"]}}}),
+        )
+        .unwrap();
+        assert_eq!(v["verdict"]["action"], "confirm");
+        assert_eq!(v["verdict"]["reason"], "quits or closes: control+w");
     }
 }
