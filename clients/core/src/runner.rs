@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! eddy-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
-//!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
+//!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N] [--idle]
 //! ```
 //!
 //! Dry-run is the default. `--fake` uses the fake backends (fixture frame,
@@ -30,6 +30,9 @@ pub struct Args {
     pub private: Option<String>,
     pub fake: bool,
     pub seconds: u64,
+    /// Stay connected without a task (the desktop app's one live client):
+    /// capture frames and answer commands until --seconds runs out.
+    pub idle: bool,
     /// Accept the recipients the run names without being asked (real runs
     /// ask in the terminal before the first frame).
     pub yes: bool,
@@ -43,6 +46,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         private: None,
         fake: false,
         seconds: 30,
+        idle: false,
         yes: false,
     };
     let mut it = args.iter();
@@ -54,6 +58,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
+            "--idle" => a.idle = true,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--help" | "-h" => return Err(USAGE.into()),
@@ -79,10 +84,13 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
         return Err("--text needs a non-empty request".into());
     }
+    if a.idle && a.text.is_some() {
+        return Err("--idle and --text cannot be combined".into());
+    }
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--idle]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -248,10 +256,10 @@ pub fn run_with_output(
     // Start menu check) only checks the connection and sends no frame. The
     // binaries give such a run the fake backends, so no screen backend (on
     // Wayland, the screen-share dialog) is even opened.
-    let Some(text) = &a.text else {
+    if a.text.is_none() && !a.idle {
         output(NO_SCREEN_SENT.into());
         return Ok(());
-    };
+    }
     // Real runs: the user accepts the recipients before the first frame.
     if let Some(gate) = &mut hooks.consent {
         // A brain on another machine receives the screen itself.
@@ -268,9 +276,15 @@ pub fn run_with_output(
         // no trace: the run exited 0 with nothing on screen (#793).
         output("first capture sent no frame".into());
     }
-    c.send_text(text)?;
+    if let Some(text) = &a.text {
+        c.send_text(text)?;
+    }
     let start = Instant::now();
-    let outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed());
+    let outcome = if a.idle {
+        wait_idle(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
+    } else {
+        wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
+    };
     // Exit: let go of anything the agent still holds (the Drop does it too,
     // for error paths; this one reports what was released).
     let released = c.release_input();
@@ -368,6 +382,40 @@ fn wait_for_task<T: Transport>(
         }
     }
     Err(TASK_TIMEOUT.into())
+}
+
+/// Keep one client session alive for the desktop app: answer commands and keep
+/// sending fresh frames between tasks. A finished task is not the end of the
+/// session here; only Esc twice, Stop, or the time budget ends it.
+fn wait_idle<T: Transport>(
+    c: &mut Client<T>,
+    budget: Duration,
+    mut elapsed: impl FnMut() -> Duration,
+) -> Result<(), String> {
+    let mut last_frame = elapsed();
+    loop {
+        let remaining = budget.saturating_sub(elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        c.poll_user()?;
+        if c.stopped() {
+            return Ok(());
+        }
+        let _ = c.pump(remaining.min(Duration::from_millis(100)))?;
+        if c.stopped() {
+            return Ok(());
+        }
+        let now = elapsed();
+        if now >= budget {
+            break;
+        }
+        if now.saturating_sub(last_frame) >= Duration::from_secs(1) {
+            c.capture_once()?;
+            last_frame = now;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -777,5 +825,13 @@ mod tests {
                 .as_deref(),
             Some("FixtureApp")
         );
+    }
+
+    #[test]
+    fn idle_is_explicit_and_cannot_share_a_task() {
+        let a = parse_args(&s(&["--idle"])).unwrap();
+        assert!(a.idle && a.text.is_none());
+        assert!(!parse_args(&s(&[])).unwrap().idle);
+        assert!(parse_args(&s(&["--idle", "--text", "hi"])).is_err());
     }
 }

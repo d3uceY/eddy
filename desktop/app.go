@@ -359,6 +359,12 @@ func (a *App) startBackendLocked() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.srv = sv
+	if a.overlay != nil {
+		// A click on a drawing's close button is planner feedback, the same
+		// note a draw.event from a client would leave.
+		a.overlay.SetOnDismiss(func(ids []string) { sv.UserDismissedDraw(ids) })
+		a.overlay.SetOnStop(func() { _ = sv.StopAll(context.Background()) })
+	}
 	a.brain = brain
 	a.pybridge = bridge
 	a.speechModels = nil
@@ -380,7 +386,7 @@ func (a *App) startBackendLocked() {
 			controlNote = " Control channel unavailable: " + cerr.Error()
 		}
 	}
-	if strings.HasPrefix(spec, "fake:") {
+	if strings.HasPrefix(spec, "fake:") && !st.UseRustClient {
 		agent := &demoagent.Agent{URL: sv.URL(), OwnerToken: token, Logf: func(format string, args ...any) { fmt.Fprintf(os.Stderr, "eddy demo agent: "+format+"\n", args...) }}
 		go func() { _ = agent.Run(ctx) }()
 	}
@@ -396,6 +402,13 @@ func (a *App) startBackendLocked() {
 	}
 	if controlNote != "" {
 		a.backendNote += controlNote
+	}
+	if st.UseRustClient {
+		if err := a.startPersistentRustClientLocked(st); err != nil {
+			a.backendNote += " Rust Windows client: " + err.Error()
+		} else {
+			a.backendNote += " Rust Windows client starting."
+		}
 	}
 	if !strings.HasPrefix(spec, "fake:") {
 		a.backendNote += " This phase only has the offline Demo planner; the Go session is waiting for a real client."
@@ -440,7 +453,8 @@ func findBrainSidecar() string {
 
 func backendRelevantChanged(a, b settings.Settings) bool {
 	return a.BrainURL != b.BrainURL || a.Provider != b.Provider || a.Model != b.Model || a.Decider != b.Decider || a.AutoStartBrain != b.AutoStartBrain ||
-		a.Countdown != b.Countdown || a.VoiceLocal != b.VoiceLocal || a.VoiceLanguage != b.VoiceLanguage || a.SpeechModel != b.SpeechModel || a.LiveProvider != b.LiveProvider
+		a.Countdown != b.Countdown || a.VoiceLocal != b.VoiceLocal || a.VoiceLanguage != b.VoiceLanguage || a.SpeechModel != b.SpeechModel || a.LiveProvider != b.LiveProvider ||
+		a.Mode != b.Mode || a.UseRustClient != b.UseRustClient || a.CaptureMode != b.CaptureMode || a.PrivateApp != b.PrivateApp || a.DriveConsent != b.DriveConsent
 }
 
 // GetSnapshot is called by the React frontend on a short poll.
@@ -568,7 +582,14 @@ func (a *App) Submit(text string) (server.TaskRecord, error) {
 		a.memory.Record(text, time.Now())
 	}
 	if st.UseRustClient {
-		return a.submitWithRustClient(sv, st, text)
+		// The live Rust client was started with the backend (startup or
+		// SaveSettings). MCP acts on that same session, so Submit just starts
+		// the task instead of spawning a second, short-lived client.
+		deadline := time.Now().Add(2 * time.Second)
+		for sv.SessionCount() == 0 && time.Now().Before(deadline) {
+			time.Sleep(25 * time.Millisecond)
+		}
+		return sv.RunTask(context.Background(), text, "", "", "")
 	}
 	spec := providerSpec(st.Provider, st.Model)
 	if !strings.HasPrefix(spec, "fake:") {

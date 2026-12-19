@@ -97,10 +97,10 @@ fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
         ..a.clone()
     };
     let owner_token = ensured.owner_token;
-    // A run without --text only checks the connection: no capture backend,
-    // no input hooks; the fake ones stand in and no frame is sent. It still
-    // proves the token of the brain this run started.
-    let result = if a.text.is_none() {
+    // A run without --text or --idle only checks the connection: no capture
+    // backend, no input hooks; the fake ones stand in and no frame is sent.
+    // It still proves the token of the brain this run started.
+    let result = if a.text.is_none() && !a.idle {
         let backends = fakes::backends(None).0;
         let hooks = RunHooks {
             owner_token,

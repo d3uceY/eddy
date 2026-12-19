@@ -152,6 +152,68 @@ func (a *App) submitWithRustClient(sv *server.Server, st settings.Settings, text
 }
 
 // LastClientLog exposes the latest Windows-client output to diagnostics.
+
+// startPersistentRustClientLocked keeps one live Rust Windows client connected
+// to the brain. The reference app has a long-lived client session; this port
+// used to start one only for a UI Submit, leaving MCP observe/act with just
+// the in-process Demo client. Callers hold a.mu; stopBackendLocked kills it.
+func (a *App) startPersistentRustClientLocked(st settings.Settings) error {
+	exe := findWindowsClient()
+	if exe == "" {
+		return errors.New("Rust Windows client (eddy-windows.exe) not found in the embedded bundle or source tree")
+	}
+	if a.backendURL == "" || a.backendToken == "" {
+		return errors.New("the Go brain is not ready")
+	}
+	md, ok := modes.Parse(st.Mode)
+	if !ok {
+		md = modes.DryRun
+	}
+	if md == modes.Drive {
+		return errors.New("the Rust Windows client has no app consent flow for Drive yet; use dry-run, Guide, or Background in Private mode")
+	}
+	if md == modes.Background && (st.CaptureMode != "app" || strings.TrimSpace(st.PrivateApp) == "") {
+		return errors.New("Background mode needs Privacy > Share: Private mode: one app and an App to share (for example notepad)")
+	}
+	args := []string{"--brain", a.backendURL, "--mode", string(md), "--seconds", "86400", "--yes", "--idle"}
+	if p := strings.TrimSpace(st.PrivateApp); p != "" {
+		args = append(args, "--private", p)
+	}
+	if os.Getenv("EDDY_WINDOWS_CLIENT_FAKE") == "1" {
+		args = append(args, "--fake")
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.Env = append(os.Environ(), "EDDY_OWNER_TOKEN="+a.backendToken, "EDDY_OWNER_BRAIN="+a.backendURL)
+	hideConsoleWindow(cmd)
+	logbuf := &lockedBuffer{}
+	cmd.Stdout = logbuf
+	cmd.Stderr = logbuf
+	a.clientMu.Lock()
+	if a.clientRunning {
+		a.clientMu.Unlock()
+		return errors.New("a Rust Windows client is already running")
+	}
+	a.clientRunning = true
+	a.clientCmd = cmd
+	a.clientLog = logbuf
+	if err := cmd.Start(); err != nil {
+		a.clientCmd = nil
+		a.clientRunning = false
+		a.clientMu.Unlock()
+		return fmt.Errorf("start Rust Windows client: %w", err)
+	}
+	a.clientMu.Unlock()
+	go func() {
+		_ = cmd.Wait()
+		a.clientMu.Lock()
+		if a.clientCmd == cmd {
+			a.clientCmd = nil
+			a.clientRunning = false
+		}
+		a.clientMu.Unlock()
+	}()
+	return nil
+}
 func (a *App) lastClientLogText() string {
 	a.clientMu.Lock()
 	defer a.clientMu.Unlock()
