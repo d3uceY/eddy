@@ -33,4 +33,16 @@ func TestPointerWantsClickAndOverlayVerbs(t *testing.T) {
 	if !isOverlayVerb("circle") || !isOverlayVerb("point_at") || isOverlayVerb("click") {
 		t.Fatal("overlay verb")
 	}
+	for _, v := range []string{"box", "highlight", "circle", "ellipse", "line", "arrow", "stroke", "step",
+		"label", "card", "text", "pen", "marker", "erase", "answer", "clear",
+		"el_box", "el_highlight", "el_circle", "el_ellipse", "el_arrow", "el_step", "el_label", "el_card", "el_answer"} {
+		if !isOverlayVerb(v) {
+			t.Errorf("%s should go to the overlay", v)
+		}
+	}
+	for _, v := range []string{"el_stroke", "el_erase", "el_line", "el_pen", "el_text", "done", "say"} {
+		if isOverlayVerb(v) {
+			t.Errorf("%s is not an overlay verb", v)
+		}
+	}
 }

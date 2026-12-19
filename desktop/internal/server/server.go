@@ -55,6 +55,8 @@ type PlannerFunc func(ctx context.Context, req PlanRequest) (text, space string,
 type DrawOverlay interface {
 	ApplyDraw(verb string, args map[string]json.RawMessage)
 	DrawEvent(kind string)
+	// FlyTo moves only the visual Drop along its arc; the real pointer stays put.
+	FlyTo(x, y int)
 }
 
 type Config struct {
@@ -432,8 +434,6 @@ func (s *Server) SessionCount() int { return s.sessionCount() }
 
 // OwnerOnly reports whether this brain requires owner proof.
 func (s *Server) OwnerOnly() bool { return s.cfg.OwnerToken != "" }
-
-func (s *Server) nowForSession() float64 { return s.now() }
 
 // taskSummary is the reference tasks.summary(): every task that is not done,
 // oldest first, or "none".

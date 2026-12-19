@@ -12,12 +12,23 @@ import (
 	"github.com/d3uceY/eddy/desktop/internal/protocol"
 )
 
-// isOverlayVerb reports the legacy draw verbs handled by our Win32 overlay.
-// These never go to the Rust client (whose line parser has no drawing).
+// isOverlayVerb reports the draw verbs handled by our Win32 overlay. These
+// never go to the Rust client (whose line parser has no drawing). Every
+// DrawShape is here, plus its element form (`el_box` ...) and clear.
 func isOverlayVerb(v string) bool {
-	switch v {
-	case "circle", "arrow", "highlight", "box", "ellipse", "clear", "point_at":
+	if v == "clear" || v == "point_at" {
 		return true
+	}
+	switch v {
+	case "circle", "arrow", "highlight", "box", "ellipse", "line", "label", "text",
+		"stroke", "step", "card", "answer", "pen", "marker", "erase":
+		return true
+	}
+	if b, ok := strings.CutPrefix(v, "el_"); ok {
+		switch b {
+		case "box", "highlight", "circle", "ellipse", "arrow", "step", "label", "card", "answer":
+			return true
+		}
 	}
 	return false
 }

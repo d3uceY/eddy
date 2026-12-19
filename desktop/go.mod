@@ -8,6 +8,7 @@ require (
 	github.com/mark3labs/mcp-go v1.10.0
 	github.com/wailsapp/wails/v2 v2.17.0
 	golang.design/x/hotkey v0.6.6
+	golang.org/x/image v0.41.0
 	golang.org/x/sys v0.46.0
 	golang.org/x/text v0.39.0
 )

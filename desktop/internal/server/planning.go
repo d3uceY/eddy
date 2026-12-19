@@ -732,6 +732,7 @@ func (s *Session) askConfirm(ctx context.Context, cmdID, summary string, risk *f
 // runParsed applies the Rust gate, the Go decider (risk questions) and the
 // mode/confirmation rules, then sends one wire command and waits for its ack.
 func (s *Session) runParsed(ctx context.Context, taskID int64, md modes.Mode, p *brainrpc.Parsed, gate string, seq uint32, resultAt *float64) *apiError {
+	fm := s.mappingForSeq(seq)
 	if md == modes.Guide {
 		if !modes.GuideAllows(p.Verb) {
 			return &apiError{"guide_mode", "Guide mode never acts: " + p.Raw}
@@ -791,9 +792,14 @@ func (s *Session) runParsed(ctx context.Context, taskID int64, md modes.Mode, p 
 			return &apiError{"denied", "The action was not confirmed: " + reason}
 		}
 	}
+	if !isOverlayVerb(p.Verb) && s.srv.cfg.Overlay != nil {
+		if x, y, ok := actionTarget(p.Verb, p.Args, fm); ok {
+			s.srv.cfg.Overlay.FlyTo(x, y)
+		}
+	}
 	if isOverlayVerb(p.Verb) {
 		if s.srv.cfg.Overlay != nil {
-			s.srv.cfg.Overlay.ApplyDraw(p.Verb, p.Args)
+			s.srv.cfg.Overlay.ApplyDraw(p.Verb, overlayArgs(p.Verb, p.Args, fm))
 		}
 		oc, ocancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, _ = s.srv.cfg.Brain.GateCommit(oc, gate, gateCmd)
@@ -833,7 +839,7 @@ func (s *Session) runParsed(ctx context.Context, taskID int64, md modes.Mode, p 
 	_, _ = s.srv.cfg.Brain.GateCommit(cctx, gate, gateCmd)
 	cc()
 	if s.srv.cfg.Overlay != nil {
-		s.srv.cfg.Overlay.ApplyDraw(p.Verb, p.Args)
+		s.srv.cfg.Overlay.ApplyDraw(p.Verb, overlayArgs(p.Verb, p.Args, fm))
 	}
 	return nil
 }

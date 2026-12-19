@@ -59,6 +59,9 @@ type Session struct {
 	lastFrameW        int
 	lastFrameH        int
 	lastFrameJPEG     []byte
+	displays          []protocol.Display
+	frameMaps         map[uint32]frameMap
+	frameMapOrder     []uint32
 
 	busy            bool
 	currentTask     int64
@@ -213,6 +216,7 @@ func (s *Session) handshake() *handshakeFailure {
 	if sc.AppNotes != nil && !*sc.AppNotes {
 		s.appNotes = false
 	}
+	s.displays = append([]protocol.Display(nil), sc.Displays...)
 	s.capabilities = map[string]bool{}
 	for _, c := range sc.Capabilities {
 		s.capabilities[c] = true
@@ -358,6 +362,9 @@ func (s *Session) handleText(raw []byte) {
 		}
 		if d.Height > 0 {
 			s.lastFrameH = d.Height
+		}
+		if s.lastFrameW > 0 && s.lastFrameH > 0 {
+			s.rememberFrameMapLocked(d.Seq, frameMapFor(d, s.displays, s.lastFrameW, s.lastFrameH))
 		}
 		s.mu.Unlock()
 	case protocol.LiveStart:
@@ -566,6 +573,9 @@ func (s *Session) sendLabel(label string) error {
 	s.status = label
 	s.mu.Unlock()
 	s.srv.setLabel(label)
+	if sl, ok := s.srv.cfg.Overlay.(interface{ SetStateLabel(string) }); ok {
+		sl.SetStateLabel(label)
+	}
 	return s.emit(protocol.LabelUpdated, protocol.LabelUpdatedData{Label: label})
 }
 
@@ -616,8 +626,6 @@ func (s *Session) stopCurrent(reason string) {
 		cancel()
 	}
 }
-
-func (s *Session) modeSnapshot() modes.Mode { s.mu.Lock(); defer s.mu.Unlock(); return s.mode }
 func taskIDFromAny(v any) (int64, bool) {
 	switch n := v.(type) {
 	case float64:
