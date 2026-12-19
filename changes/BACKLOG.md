@@ -12,6 +12,30 @@ Newest work goes first under **Done**. A useful entry says what was wrong, what 
 
 ## Done
 
+### 2026-12-19: Build the Doop UI in the Wails frontend
+
+**What changed.** Rebuilt the React shell around the simplified Doop screens: a token-based stylesheet, local Geist and Geist Mono fonts, the cursor mark and icon components, the Home view, three onboarding steps and all seven settings panes. Home no longer shows brain internals. Provider, model, decider and API-key controls now live under an Advanced settings disclosure on Models, so no existing handler was dropped. The Wails window opens at 1320×900 (minimum 1000×700) with the new ground colour, and the built frontend assets were refreshed.
+
+**Why.** Bring the reviewed design into the app and keep technical controls out of the main reading path.
+
+**Checks.** `npm run build` and `go test ./... -count=1` pass. Captured every screen in headless Chrome with mocked Wails bindings at 1320×900, plus key screens at 1000×700. That caught a Home column collision at the minimum width; fixed it and recaptured. `git diff --check` passes.
+
+**Still left.** The packaged Wails app was not opened in this pass. Mocked screenshots covered rendering and navigation, not live backend calls.
+
+**Where to read.** [Developer docs](../dev-docs/README.md), [implicit state machines](../dev-docs/implicit-state-machines.md#10-onboarding-and-the-shell), and [AGENTS.md](../AGENTS.md).
+
+### 2026-12-19: Plain-language UI copy and writing rule
+
+**What changed.** Rewrote the Eddy Doop screens with the `humanizer` and `concise-text` skills: cut repeated lines, decorative kickers and breadcrumbs, dropped the dead updates toggle, and replaced implementation wording with plain labels. Added the rule to [AGENTS.md](../AGENTS.md): load both skills for UI copy, README text and docs.
+
+**Why.** The screens were explaining the app instead of helping someone use it.
+
+**Checks.** Read the final copy screen by screen. All 11 Doop frames pass `inspect_frame` with no problems. `git diff --check` passes. No app source changed.
+
+**Still left.** No React UI strings were changed; this pass covers the Doop design and the agent rule.
+
+**Where to read.** [AGENTS.md](../AGENTS.md), [developer docs](../dev-docs/README.md).
+
 ### 2026-12-19: Fix task run, Act cancellation, and held-input state
 
 **What changed.** Closed the state leaks from the [implicit state machine audit](../dev-docs/implicit-state-machines.md). The stop paths now use `Server.stopTaskIfActive` so `Session.close` and `stopCurrent` cannot overwrite a task that is already `done`; `planTask` also exits before another turn when its task is terminal. `Act` now owns a cancellable context in `taskCancel`, so Stop, a client disconnect, or session close reaches an in-flight confirmation. `GateCheck` now receives the client's reported held keys, and the Rust sidecar normalizes those names with `reported_held`. Task end, the end of `Act`, and every input NACK call `clearHeldInput`, which clears the stored report and sends the gate's existing `release all`. Rebuilt and refreshed [eddy-brain-rs.exe](../desktop/bundled/eddy-brain-rs.exe). Also fixed the two UI leaks: a failed onboarding save now shows in the wizard, and the stop button's hover state is now set from the pointer tick.
