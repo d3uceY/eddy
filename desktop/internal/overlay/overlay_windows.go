@@ -688,8 +688,19 @@ func (o *Overlay) tick() {
 		px, py = o.cursor.X-restOffsetX, o.cursor.Y-restOffsetY
 	}
 	changed := o.advanceLocked(now, px, py)
-	if _, hover := hitShapes(o.shapes, vec{px, py}, now, o.hover, inkFontSetUp(), o.width, o.height); hover != o.hover {
+	fs := inkFontSetUp()
+	kind, hover := hitShapes(o.shapes, vec{px, py}, now, o.hover, fs, o.width, o.height)
+	if hover != o.hover {
 		o.hover = hover
+		changed = true
+	}
+	stopHover := false
+	if kind == "" && o.cursor.Label != "" {
+		_, stop := statePillGeometry(&o.cursor, fs)
+		stopHover = stop.contains(vec{px, py})
+	}
+	if o.cursor.StopHover != stopHover {
+		o.cursor.StopHover = stopHover
 		changed = true
 	}
 	h := o.hwnd
