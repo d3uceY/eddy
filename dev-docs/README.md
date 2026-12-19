@@ -10,6 +10,7 @@ The port is a Go and Wails desktop app. Its Go session server talks to a Rust pa
 |---|---|
 | [Architecture](architecture.md) | The process model, startup order, loopback servers, frames, and coordinate mapping. |
 | [Request and planner flow](request-flow.md) | How a request becomes parsed lines, passes the gate, and reaches a client or the overlay. |
+| [Implicit state machines](implicit-state-machines.md) | The state carried by flags, strings, timers, and queues across the server, Rust client, overlay, and UI. |
 | [Overlay and Drop](overlay.md) | The layered window, vector renderer, animation state, and SwiftUI-derived movement. |
 | [MCP and control](mcp.md) | How `eddy.exe mcp` reaches the running app and which tools exist. |
 | [Data and settings](data-and-settings.md) | Where settings, keys, memory, and runtime files live, and when they change. |
