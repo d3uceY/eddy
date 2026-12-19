@@ -10,6 +10,8 @@ Planner text is split into command lines. The Rust sidecar parses each line thro
 
 The planner loop owns turns, confirmations, feedback, and the next fresh frame. The Python bridge never sends input. The client acknowledges commands, and the next frame comes back through the server.
 
+After a turn that ran commands, the loop waits up to 1.5 s (`AppResponseTimeout`) for a newer frame. The Windows capture sends a change within its 250 ms poll and sends a 1 s heartbeat when the screen did not change, so the wait gets a fresh timestamp either way. It counts as a visible change only when `frameChanges` rose or the mean abs difference is at least `ChangeThreshold` (1.5).
+
 ## One parsed line
 
 `Session.runParsed` is the shared path for a parsed line, whether it came from the planner or from `eddy_act`. In order, it:

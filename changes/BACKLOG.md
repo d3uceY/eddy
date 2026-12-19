@@ -9,8 +9,23 @@ Newest work goes first under **Done**. A useful entry says what was wrong, what 
 - [ ] Add the overlay interactions the reference has: hover close button, click to dismiss, window tracking, element tracking, and the confirm/stop controls.
 - [ ] Add the remaining Drop states: state glyphs, bubbles, reduced-motion support, and state-aware hold behaviour.
 - [ ] Work through the wider parity gaps in [desktop/PARITY.md](../desktop/PARITY.md): live mode, cloud speech-to-text, microphone selection, the Dexter pointer lane, self-update, and the macOS-style parent accessibility chain.
+- [ ] Wire `let_model_see_eddy`: the toggle is unused and Windows full-screen capture includes Eddy's own overlay windows (macOS excludes its own windows by default).
+- [ ] Use `frame.meta.changed_rect` in the Go planner's stale and small-change checks (the Windows client now sends it), and blank password-field pixels in Windows capture like macOS `SecureFieldMask`.
+- [ ] Bring the Linux client to the same capture behaviour: it still caps by width only at 1920 and does not change-gate.
 
 ## Done
+
+### 2026-12-19: Windows frames at 1280 px, change-gated with a heartbeat
+
+**What changed.** The Rust Windows client now uses the macOS capture defaults: 1280 px on the longer edge (was 1920) and JPEG quality 0.7. `frame::ChangeGate` ports macOS `FrameGate`: a 256 x 160 luma grid, a change when any point moves by more than 6, and the changed rect in frame pixels. `WinCapture::encode` gates before the JPEG encode. A changed frame goes out at most four times a second (the runner now reads `Capture::poll_interval`: 250 ms for Windows, the old 1 s for fake and Linux); an unchanged view is resent once a second with an empty `changed_rect` as the heartbeat. `Capture::grab` returns `Option<Frame>`, so a gated cycle sends no frame, does not advance the sequence, and does not send an accessibility table. `frame.meta.changed_rect` now carries the gate's rect. Also defaulted `server.Config.AppResponseTimeout` to 1.5 s and `ChangeThreshold` to 1.5: the built-in config had left both at zero. Rebuilt `desktop/bundled/eddy-windows.exe`; the Wails build failed on the running app's locked exe, so the old exe was renamed `desktop/build/bin/eddy.exe.running` and a non-clean build wrote the new `desktop/build/bin/eddy.exe`.
+
+**Why.** At 1080p the Windows client sent the frame unscaled at 1920x1080, 2.25 times the pixels of the 1280x720 macOS frame. It also sent a frame every second whether or not the screen changed, never sent `changed_rect`, and the zero timeout/threshold meant the after-action fresh-frame wait and the changed-frame check never used the reference values outside tests.
+
+**Checks.** `cargo check --workspace --all-targets --locked`, `cargo test -p eddy-client-core -p eddy-windows --lib --locked`, `cargo test -p eddy-client-core --test session_fake --locked`, `go test ./... -count=1`, `go vet ./...`, `go test -race ./internal/server ./internal/overlay -count=1`, and `git diff --check` pass. New tests cover the grid/luma sampling, threshold and accumulation, changed-rect scaling, the 1 s heartbeat, the new default thresholds, and a `None` grab sending nothing while keeping the sequence.
+
+**Found but not fixed.** The Go planner ignores `frame.meta.changed_rect` (the Python planner's `_small_change` and `_already_changing` have no Go counterpart). `let_model_see_eddy` is a settings toggle with no Go use, and Windows full-screen capture includes Eddy's own overlay windows (macOS excludes its own windows by default). Windows capture does not blank password-field pixels the way macOS `SecureFieldMask` does; UIA still never reads their values. The Linux client still caps by width only at 1920 and does not change-gate.
+
+**Where to read.** [Architecture](../dev-docs/architecture.md#wire-protocol-frames-and-coordinates) and [request and planner flow](../dev-docs/request-flow.md).
 
 ### 2026-12-19: Build the Doop UI in the Wails frontend
 

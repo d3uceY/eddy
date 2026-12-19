@@ -52,6 +52,10 @@ The contract is `protocol/eddy-protocol.v1.json`. Text WebSocket messages are JS
 
 A session begins with a handshake that carries the client's capabilities, modes, and displays. The Rust Windows client then sends JPEG frames with `frame.meta`: sequence, width, height, display id, region when it is in private mode, and capture time. The server remembers the latest frame and a small ring of per-sequence frame mappings.
 
+Windows frames use the macOS capture defaults: at most 1280 px on the longer edge, JPEG quality 0.7. The Windows client also change-gates before encoding: a 256 x 160 luma grid, a change when one point moves by more than 6, and a changed rectangle in `frame.meta.changed_rect`. A changed frame goes out at most four times a second (the 250 ms `Capture::poll_interval`), and an unchanged frame is resent once a second as a heartbeat with an empty rect. A gated cycle returns `None` from `Capture::grab`, so it does not send a frame, advance the sequence number, or send an accessibility table. `frame::ChangeGate` and `WinCapture::encode` hold the gate; the fake and Linux backends do not gate.
+
+`AppResponseTimeout` (1.5 s) and `ChangeThreshold` (1.5) default to the Python brain's values in `server.Config.defaults`. The first bounds the wait for a frame after an action; the 1 s heartbeat fits inside it. The second is the mean abs difference a frame must reach to count as changed.
+
 The mapping matters because screenshot pixels are not screen points. `desktop/internal/server/framemap.go` converts a pixel in a frame to a point on the virtual desktop, using the frame's display origin and point size (or the private region) and the frame size. A box start is adjusted by half a pixel, circles and points use the pixel centre, and a missing mapping falls back to one point per pixel. Both pointer actions and drawing verbs go through this conversion.
 
 The command path that starts after this is covered in [Request and planner flow](request-flow.md).
