@@ -87,6 +87,7 @@ func runMCP(args []string) int {
 		return 1
 	}
 	a.noControl = true // this process is an MCP client, not another desktop app
+	a.headless = true  // no tray icon or global hotkeys: it is not the desktop window
 	a.startup(context.Background())
 	defer a.shutdown(context.Background())
 	if a.srv == nil {

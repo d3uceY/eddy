@@ -14,27 +14,12 @@ type ProviderOption struct {
 	Scripted     bool   `json:"scripted,omitempty"`
 }
 
-type NameCode struct {
-	Code string `json:"code"`
-	Name string `json:"name"`
-}
-type SpeechModelOption struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Size string `json:"size"`
-	Note string `json:"note"`
-}
-
 type OptionList struct {
-	Providers         []ProviderOption    `json:"providers"`
-	Modes             []string            `json:"modes"`
-	CursorSpeeds      []string            `json:"cursor_speeds"`
-	PointerTolerances []string            `json:"pointer_tolerances"`
-	VoiceLanguages    []NameCode          `json:"voice_languages"`
-	VoiceEngines      []string            `json:"voice_engines"`
-	CloudVoices       []string            `json:"cloud_voices"`
-	SpeechModels      []SpeechModelOption `json:"speech_models"`
-	KeyAccounts       []string            `json:"key_accounts"`
+	Providers         []ProviderOption `json:"providers"`
+	Modes             []string         `json:"modes"`
+	CursorSpeeds      []string         `json:"cursor_speeds"`
+	PointerTolerances []string         `json:"pointer_tolerances"`
+	KeyAccounts       []string         `json:"key_accounts"`
 }
 
 var providerOptions = []ProviderOption{
@@ -82,15 +67,6 @@ func optionList() OptionList {
 		Modes:             []string{"dry-run", "background", "drive", "guide"},
 		CursorSpeeds:      []string{"slow", "normal", "fast"},
 		PointerTolerances: []string{"sensitive", "standard", "assistive"},
-		VoiceLanguages:    []NameCode{{"", "Detect automatically"}, {"en", "English"}, {"es", "Spanish"}, {"fr", "French"}, {"de", "German"}, {"pt", "Portuguese (Brazil)"}, {"ar", "Arabic"}, {"hi", "Hindi"}, {"zh", "Chinese"}, {"ja", "Japanese"}, {"ko", "Korean"}, {"ru", "Russian"}},
-		VoiceEngines:      []string{"system", "openai"},
-		CloudVoices:       []string{"alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"},
-		SpeechModels: []SpeechModelOption{
-			{ID: "parakeet:v3", Name: "Parakeet v3", Size: "670 MB", Note: "Recommended. Accurate and quick, 25 European languages."},
-			{ID: "canary:180m-flash", Name: "Canary 180M Flash", Size: "580 MB", Note: "Fastest, but misses more words. English, French, German or Spanish."},
-			{ID: "whisper:small", Name: "Whisper Small", Size: "250 MB", Note: "Smallest, 99 languages. Weak on single words."},
-			{ID: "whisper:turbo", Name: "Whisper Turbo", Size: "1.1 GB", Note: "Accurate, 99 languages. Uses more memory."},
-		},
-		KeyAccounts: append(accounts, "TYPESAFE_API_KEY"),
+		KeyAccounts:       append(accounts, "TYPESAFE_API_KEY"),
 	}
 }

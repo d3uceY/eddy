@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use eddy_client_core::backend::{Capture, Frame};
+use eddy_client_core::gate::ChangeGate;
 use eddy_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
 use eddy_client_core::protocol::DisplayInfo;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
@@ -36,6 +37,7 @@ use windows::core::{BOOL, Interface};
 
 use super::jpeg::Jpeg;
 use super::probe;
+use super::secure::SecureFields;
 use crate::frame::{self, Bgra, Layer};
 use crate::winlist;
 
@@ -255,7 +257,9 @@ pub struct WinCapture {
     target: Option<TargetBinding>,
     /// The macOS-style change gate and heartbeat: only a changed frame (or
     /// one heartbeat a second) is sized, encoded and sent.
-    gate: frame::ChangeGate,
+    gate: ChangeGate,
+    /// The focused password field, masked before JPEG encoding.
+    secure: SecureFields,
 }
 
 impl WinCapture {
@@ -280,7 +284,8 @@ impl WinCapture {
             monitors,
             streams: HashMap::new(),
             target,
-            gate: frame::ChangeGate::default(),
+            gate: ChangeGate::default(),
+            secure: SecureFields::new(),
         })
     }
 
@@ -335,13 +340,19 @@ impl WinCapture {
         self.streams.get_mut(&hwnd).unwrap().latest(d3d)
     }
 
-    fn encode(&mut self, img: Bgra, owner: Option<TargetBinding>) -> Result<Option<Frame>, String> {
-        let img = frame::fit(img, frame::MAX_EDGE);
+    fn encode(&mut self, img: Bgra, owner: Option<TargetBinding>, region: [f64; 4]) -> Result<Option<Frame>, String> {
+        let mut img = frame::fit(img, frame::MAX_EDGE);
         // Changed: send the frame with its changed rect. Unchanged: send
         // nothing until the one-second heartbeat, marked by an empty rect.
-        let Some(changed) = self.gate.observe(&img, Instant::now()) else {
+        let grid = frame::grid(&img);
+        let Some(changed) = self.gate.observe(&grid, img.width, img.height, Instant::now()) else {
             return Ok(None);
         };
+        // A focused password field is blacked out of this frame, its bounds
+        // only (the macOS SecureFieldMask's focused-field check).
+        if let Some(rect) = self.secure.focused_password_rect() {
+            frame::mask_screen_rect(&mut img, region, rect);
+        }
         Ok(Some(Frame {
             jpeg: self.jpeg.encode(&img)?,
             width: img.width,
@@ -407,7 +418,7 @@ impl Capture for WinCapture {
             // Full screen: the monitor, cropped to the plan's region.
             let (img, rect) = self.monitor_stream(display)?;
             let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
-            return self.encode(img, None);
+            return self.encode(img, None, plan.region);
         };
         // Private mode: only the bound instance's own windows, each from its
         // own capture item. Anything missing fails closed.
@@ -458,6 +469,6 @@ impl Capture for WinCapture {
             })
             .collect();
         let img = frame::composite(plan.region, &layers);
-        self.encode(img, Some(target))
+        self.encode(img, Some(target), plan.region)
     }
 }

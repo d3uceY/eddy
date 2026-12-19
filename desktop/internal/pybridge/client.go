@@ -238,56 +238,6 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (string, error) {
 	return out.Text, nil
 }
 
-type SpeechModelStatus struct {
-	ID        string `json:"id"`
-	Installed bool   `json:"installed"`
-	Problem   string `json:"problem"`
-}
-
-func (c *Client) SpeechStatus(ctx context.Context) ([]SpeechModelStatus, error) {
-	raw, err := c.call(ctx, "speech_status", nil)
-	if err != nil {
-		return nil, err
-	}
-	var out struct {
-		Models []SpeechModelStatus `json:"models"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
-	}
-	return out.Models, nil
-}
-
-func (c *Client) SpeechInstall(ctx context.Context, spec string) (string, error) {
-	raw, err := c.call(ctx, "speech_install", map[string]any{"model": spec})
-	if err != nil {
-		return "", err
-	}
-	var out struct {
-		Path string `json:"path"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", err
-	}
-	return out.Path, nil
-}
-
-// SpeechTranscribe runs the reference local ONNX speech model over a PCM16
-// WAV. The model must have been downloaded into the user's model directory.
-func (c *Client) SpeechTranscribe(ctx context.Context, spec string, wav []byte, language string) (string, error) {
-	raw, err := c.call(ctx, "speech_transcribe", map[string]any{"model": spec, "wav_b64": base64.StdEncoding.EncodeToString(wav), "language": language})
-	if err != nil {
-		return "", err
-	}
-	var out struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", err
-	}
-	return out.Text, nil
-}
-
 // planMessages is the Go port of the bridge's prompt build: prompt.system_prompt
 // plus prompt.build_context, with the zoom feedback sentence and the memory
 // hint the old Python _plan added. The Python provider adapter only receives

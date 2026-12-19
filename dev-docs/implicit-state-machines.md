@@ -18,7 +18,6 @@ Scope: the `port` app on Windows: the Go app, server, and overlay; the Rust core
 | Drawing lifecycle and hover | `start`, `drawTime`, `until`, `keep`, `uid`, `hover` | removal is lazy; shape and stop-button hover share one pointer state |
 | Backend lifecycle | nil/non-nil fields, `backendNote`, `clientRunning`, `clientCmd`, `backendCancel` | state is inferred from which fields happen to be populated |
 | Onboarding and shell | `draft`, `snap`, `view`, `busy`, `onboarded`; wizard `step`, `s`, `understood` | duplicated draft can outlive a server-side settings change |
-| Voice capture and speech install | `talkBusy`, `speechInstallMu`, `speechModels`; UI `speechBusy` | one pass at a time; install state is only refreshed at a couple of points |
 
 ## 1. Task lifecycle
 
@@ -113,10 +112,6 @@ Hover is its own small state: `Overlay.hover` holds a shape `uid`; the tick reco
 The root UI gate is `!draft.onboarded`: loading → onboarding → shell, with shell views `home` and `settings` ([App.tsx](../desktop/frontend/src/App.tsx#L229-L250)). The wizard adds `step` (0, 1, 2), a copied settings object `s`, an `understood` checkbox, and its own `busy` and `error` ([Onboarding.tsx](../desktop/frontend/src/Onboarding.tsx#L18-L30)). Skip saves `onboarded: true` and jumps to Settings. Finish saves `onboarded: true` and the Demo mode override.
 
 Two copies of the settings draft are live at once. The 900 ms snapshot poll updates `snap.settings` but never `draft`, so a server-side change is not reflected in an unsaved form. A save error during Finish is now shown by the wizard: `finishOnboarding` rethrows after setting the shell message, and [Onboarding.tsx](../desktop/frontend/src/Onboarding.tsx) catches it into a local error shown beside the Finish button ([App.tsx](../desktop/frontend/src/App.tsx#L178-L181), [Onboarding.tsx](../desktop/frontend/src/Onboarding.tsx#L26-L31)).
-
-## 11. Voice capture and speech installs
-
-`talkBusy` is a one-slot machine: idle → recognizing in a goroutine → `Submit` or return → idle. Presses during a pass are ignored; key-up is a no-op ([app.go](../desktop/app.go#L1006-L1029)). `speechInstallMu` serializes installs; `speechModels` holds only `installed` and `problem` flags, refreshed at backend start and around an install, so there is no persisted downloading state ([app.go](../desktop/app.go#L1039-L1096)). The Settings UI keeps its own `speechBusy` string alongside the app's lock. `speechMu` serializes spoken replies but has no visible state ([app.go](../desktop/app.go#L996-L1004)).
 
 ## Mode is explicit, but copied between processes
 

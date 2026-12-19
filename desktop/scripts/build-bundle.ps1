@@ -1,6 +1,6 @@
 # Build the single Windows Eddy executable.
 #   - Rust brain sidecar: clients/brain/daemon (release)
-#   - Python provider bridge: python.org embeddable 3.13.11 + httpx + local ONNX speech runtime
+#   - Python provider bridge: python.org embeddable 3.13.11 + httpx
 #   - Go + React Wails app: one file with all three embedded, CGO_ENABLED=0
 param(
     [string]$HostPython = "python",
@@ -49,14 +49,6 @@ $site = Join-Path $pythonDir "Lib\site-packages"
 New-Item -ItemType Directory -Force $site | Out-Null
 & $HostPython -m pip install --disable-pip-version-check --no-compile --target $site "httpx==0.28.1"
 if ($LASTEXITCODE -ne 0) { throw "pip install of httpx failed" }
-# Local speech-to-text: pinned reference extra + CPython 3.13 Windows wheels.
-& $HostPython -m pip install --disable-pip-version-check --no-compile --only-binary=:all: --platform win_amd64 --implementation cp --python-version 3.13 --abi cp313 --target $site "onnx-asr==0.13.0" "onnxruntime==1.23.2" "numpy==2.5.5"
-if ($LASTEXITCODE -ne 0) { throw "pip install of the local speech runtime failed" }
-# Trim modules the CPU Whisper path does not use. Verified by transcribing a SAPI WAV after removing them.
-foreach ($trim in @("sympy", "mpmath", "onnxruntime\transformers", "onnxruntime\quantization", "onnxruntime\tools", "onnxruntime\datasets")) {
-    $p = Join-Path $site $trim
-    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
-}
 Get-ChildItem -LiteralPath $site -Recurse -Directory -Filter tests -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 Get-ChildItem -LiteralPath $site -Recurse -Directory -Filter __pycache__ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 # Compress the trimmed site-packages; Go embeds the zip and bundle.go expands
@@ -73,6 +65,8 @@ $pkg = Join-Path $pythonDir "eddy"
 if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
 Copy-Item -Recurse -Force (Join-Path $root "src\eddy") $pkg
 Get-ChildItem $pkg -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+# The Windows port has no speech features; do not ship the upstream audio package.
+Remove-Item -Recurse -Force (Join-Path $pkg "audio") -ErrorAction SilentlyContinue
 Copy-Item -Force (Join-Path $desktop "bridge\eddy_pybridge.py") (Join-Path $pythonDir "eddy_pybridge.py")
 
 # 5) One Wails executable: Go embeds desktop/bundled via //go:embed, and the

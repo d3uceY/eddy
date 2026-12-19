@@ -1,6 +1,6 @@
 export type Mode = "dry-run" | "background" | "drive" | "guide";
 
-export interface Shortcuts { talk: string; open: string; stop: string; }
+export interface Shortcuts { open: string; stop: string; }
 
 export interface Settings {
   version: number;
@@ -26,17 +26,9 @@ export interface Settings {
   disclosure_recipients: string[];
   auto_start_brain: boolean;
   update_daily: boolean;
-  voice_local: boolean;
-  voice_language: string;
-  voice_on: boolean;
-  voice_engine: "system" | "openai";
-  voice_name: string;
-  voice_rate: number;
   pointer_tolerance: "sensitive" | "standard" | "assistive";
-  speech_model: string;
   live_provider: string;
   memory_enabled: boolean;
-  microphone_uid: string;
   shortcuts: Shortcuts;
   launch_at_login: boolean;
   app_notes?: Record<string, string[]>;
@@ -46,18 +38,11 @@ export interface Settings {
 export interface ProviderOption {
   name: string; vendor: string; key_account?: string; default_model: string; key_hint: string; scripted?: boolean;
 }
-export interface NameCode { code: string; name: string; }
-export interface SpeechModelOption { id: string; name: string; size: string; note: string; }
-export interface SpeechModelState { id: string; installed: boolean; problem?: string; }
 export interface OptionList {
   providers: ProviderOption[];
   modes: Mode[];
   cursor_speeds: string[];
   pointer_tolerances: string[];
-  voice_languages: NameCode[];
-  voice_engines: string[];
-  cloud_voices: string[];
-  speech_models: SpeechModelOption[];
   key_accounts: string[];
 }
 export interface MemoryEntry { text: string; at: string; }
@@ -82,7 +67,6 @@ export interface Snapshot {
   label: string;
   key_present: Record<string, boolean>;
   memory: MemoryContents;
-  speech_models: SpeechModelState[];
   config_error?: string;
 }
 
@@ -102,8 +86,6 @@ type AppBindings = {
   AddAppNote(appName: string, note: string): Promise<Settings>;
   RemoveAppNotes(appName: string): Promise<Settings>;
   ActivateTask(taskId: number): Promise<void>;
-  SpeakTest(): Promise<void>;
-  InstallSpeechModel(spec: string): Promise<void>;
   ClearMemory(): Promise<void>;
   RunOnboarding(): Promise<Settings>;
   DiagnosticReport(): Promise<string>;

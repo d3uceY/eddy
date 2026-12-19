@@ -3,7 +3,7 @@
 //! the target's own window captures on black, nothing else), downscaling,
 //! and the 24-bit BGR rows the JPEG encoder takes.
 
-use std::time::{Duration, Instant};
+use eddy_client_core::gate::luma_grid;
 
 /// Packed 8-bit BGRA, `width * 4` bytes per row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,123 +18,38 @@ pub struct Bgra {
 /// different space than the sent frame, and the brain refuses frames over 16 MP.
 pub const MAX_EDGE: u32 = 1280;
 
-/// Resend an unchanged frame this often so the brain never works from a stale
-/// view (the macOS capture's heartbeat).
-pub const HEARTBEAT: Duration = Duration::from_secs(1);
-
-/// Change gating and its heartbeat, ported from the macOS `FrameGate` and
-/// `Capture.swift`: a dense 256 x 160 luma grid per frame (one point every
-/// ~5 px of a 1280 px frame) and a frame counts as changed when any point
-/// moves by more than `threshold`.
-///
-/// `observe` returns None when the frame must not be sent. A changed frame
-/// returns its changed rect `[x, y, w, h]` in frame pixels; a heartbeat returns
-/// an empty rect (the same picture, nothing to re-check).
-pub struct ChangeGate {
-    threshold: u8,
-    last: Option<Vec<u8>>,
-    size: (u32, u32),
-    last_sent: Option<Instant>,
+/// The 256 x 160 luma grid the shared `ChangeGate` compares, sampled from
+/// these BGRA pixels at cell centres (the macOS capture's `FrameGate.grid`).
+pub fn grid(img: &Bgra) -> Vec<u8> {
+    let w = img.width as usize;
+    luma_grid(img.width, img.height, |x, y| {
+        let o = (y * w + x) * 4;
+        (img.data[o + 2], img.data[o + 1], img.data[o])
+    })
 }
 
-impl Default for ChangeGate {
-    fn default() -> Self {
-        Self::new(6)
+/// Black out a screen rect `[x, y, w, h]` in a frame that shows `region` (the
+/// frame after fit). Pad by 2 px like the macOS mask, round outward and clip
+/// to the frame.
+pub fn mask_screen_rect(img: &mut Bgra, region: [f64; 4], rect: [f64; 4]) {
+    if img.width == 0 || img.height == 0 || region[2] <= 0.0 || region[3] <= 0.0 || rect[2] <= 0.0 || rect[3] <= 0.0 {
+        return;
     }
-}
-
-impl ChangeGate {
-    pub const COLS: usize = 256;
-    pub const ROWS: usize = 160;
-
-    pub fn new(threshold: u8) -> Self {
-        ChangeGate {
-            threshold,
-            last: None,
-            size: (0, 0),
-            last_sent: None,
+    let sx = img.width as f64 / region[2];
+    let sy = img.height as f64 / region[3];
+    let x0 = (((rect[0] - region[0] - 2.0) * sx).floor() as i64).clamp(0, img.width as i64) as usize;
+    let x1 = (((rect[0] + rect[2] - region[0] + 2.0) * sx).ceil() as i64).clamp(0, img.width as i64) as usize;
+    let y0 = (((rect[1] - region[1] - 2.0) * sy).floor() as i64).clamp(0, img.height as i64) as usize;
+    let y1 = (((rect[1] + rect[3] - region[1] + 2.0) * sy).ceil() as i64).clamp(0, img.height as i64) as usize;
+    for y in y0..y1 {
+        let start = (y * img.width as usize + x0) * 4;
+        let end = (y * img.width as usize + x1) * 4;
+        for px in img.data[start..end].chunks_exact_mut(4) {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+            px[3] = 255;
         }
-    }
-
-    /// Sample a luma grid from BGRA pixels, at cell centres.
-    pub fn grid(img: &Bgra) -> Vec<u8> {
-        let (w, h) = (img.width as usize, img.height as usize);
-        let mut out = vec![0u8; Self::COLS * Self::ROWS];
-        if w == 0 || h == 0 {
-            return out;
-        }
-        for r in 0..Self::ROWS {
-            let y = ((r * h + h / 2) / Self::ROWS).min(h - 1);
-            for c in 0..Self::COLS {
-                let x = ((c * w + w / 2) / Self::COLS).min(w - 1);
-                let o = (y * w + x) * 4;
-                let b = img.data[o] as u32;
-                let g = img.data[o + 1] as u32;
-                let r_ = img.data[o + 2] as u32;
-                out[r * Self::COLS + c] = ((b * 29 + g * 150 + r_ * 77) >> 8) as u8;
-            }
-        }
-        out
-    }
-
-    /// The changed rect `[x, y, w, h]` when the grid differs enough from the
-    /// last one sent, nil when unchanged. The first frame, or a new frame size,
-    /// is the whole frame. The baseline is kept on an unchanged grid so small
-    /// updates accumulate instead of disappearing into a heartbeat.
-    pub fn feed(&mut self, grid: &[u8], width: u32, height: u32) -> Option<Vec<i64>> {
-        let first = self
-            .last
-            .as_ref()
-            .is_none_or(|p| p.len() != grid.len() || self.size != (width, height));
-        if first {
-            self.last = Some(grid.to_vec());
-            self.size = (width, height);
-            return Some(vec![0, 0, width as i64, height as i64]);
-        }
-        let prev = self.last.as_ref().unwrap();
-        let (mut min_c, mut min_r) = (usize::MAX, usize::MAX);
-        let (mut max_c, mut max_r) = (0usize, 0usize);
-        let mut any = false;
-        for i in 0..grid.len() {
-            if grid[i].abs_diff(prev[i]) > self.threshold {
-                let r = i / Self::COLS;
-                let c = i % Self::COLS;
-                min_c = min_c.min(c);
-                max_c = max_c.max(c);
-                min_r = min_r.min(r);
-                max_r = max_r.max(r);
-                any = true;
-            }
-        }
-        if !any {
-            return None;
-        }
-        self.last = Some(grid.to_vec());
-        self.size = (width, height);
-        let cw = width as f64 / Self::COLS as f64;
-        let rh = height as f64 / Self::ROWS as f64;
-        let x = (min_c as f64 * cw) as i64;
-        let y = (min_r as f64 * rh) as i64;
-        Some(vec![
-            x,
-            y,
-            ((max_c + 1) as f64 * cw) as i64 - x,
-            ((max_r + 1) as f64 * rh) as i64 - y,
-        ])
-    }
-
-    /// Feed a frame; Some(rect) says send it (an empty rect is a heartbeat),
-    /// None says the frame is unchanged and no heartbeat is due.
-    pub fn observe(&mut self, img: &Bgra, now: Instant) -> Option<Vec<i64>> {
-        let changed = self.feed(&Self::grid(img), img.width, img.height);
-        let heartbeat = self
-            .last_sent
-            .is_none_or(|t| now.saturating_duration_since(t) >= HEARTBEAT);
-        if changed.is_none() && !heartbeat {
-            return None;
-        }
-        self.last_sent = Some(now);
-        Some(changed.unwrap_or_default())
     }
 }
 
@@ -713,85 +628,37 @@ mod tests {
         assert_eq!(buf.len(), 24);
     }
 
-    fn gray(w: u32, h: u32, v: u8) -> Bgra {
-        let mut b = Bgra::black(w, h);
-        for px in b.data.chunks_exact_mut(4) {
-            px[0] = v;
-            px[1] = v;
-            px[2] = v;
-        }
-        b
-    }
-
     #[test]
-    fn change_gate_samples_luma_at_cell_centres() {
-        assert_eq!((ChangeGate::COLS, ChangeGate::ROWS), (256, 160));
-        // At 1280x720 the first grid point is frame pixel (2, 2).
-        let mut img = Bgra::black(1280, 720);
-        img.data[(2 * 1280 + 2) * 4] = 255; // blue
-        let g = ChangeGate::grid(&img);
-        assert_eq!(g[0], ((255u32 * 29) >> 8) as u8);
-        assert_eq!(g[1], 0);
-        // At 256x160 every grid point is one frame pixel.
-        let mut small = Bgra::black(256, 160);
-        small.data[(5 * 256 + 7) * 4 + 1] = 255; // green
-        let g = ChangeGate::grid(&small);
-        assert_eq!(g[5 * 256 + 7], ((255u32 * 150) >> 8) as u8);
+    fn grid_uses_the_core_luma_and_bgra_order() {
+        let mut img = Bgra::black(256, 160);
+        img.data[(5 * 256 + 7) * 4] = 255; // blue
+        let g = grid(&img);
+        assert_eq!(g[5 * 256 + 7], ((255u32 * 29) >> 8) as u8);
         assert_eq!(g[5 * 256 + 8], 0);
     }
 
     #[test]
-    fn change_gate_ignores_changes_at_the_threshold_and_keeps_small_ones() {
-        let mut gate = ChangeGate::new(6);
-        let black = gray(256, 160, 0);
-        let t0 = Instant::now();
-        assert_eq!(gate.observe(&black, t0), Some(vec![0, 0, 256, 160]));
+    fn mask_screen_rect_blackens_the_rect_with_padding_and_clips() {
+        let mut img = Bgra::black(1280, 720);
+        for px in img.data.chunks_exact_mut(4) {
+            px[0] = 200;
+            px[1] = 100;
+            px[2] = 50;
+        }
+        let region = [0.0, 0.0, 1920.0, 1080.0];
+        // Screen (192, 108) 192x108 -> frame (128, 72) 128x72, plus the 2 px pad.
+        mask_screen_rect(&mut img, region, [192.0, 108.0, 192.0, 108.0]);
+        let px = |img: &Bgra, x: usize, y: usize| img.data[(y * 1280 + x) * 4..(y * 1280 + x) * 4 + 3].to_vec();
+        assert_eq!(px(&img, 128, 72), vec![0, 0, 0], "inside the field");
+        assert_eq!(px(&img, 126, 70), vec![0, 0, 0], "the 2 px pad");
+        assert_eq!(px(&img, 257, 145), vec![0, 0, 0], "last padded pixel");
+        assert_eq!(px(&img, 125, 70), vec![200, 100, 50], "outside the field");
+        assert_eq!(px(&img, 258, 145), vec![200, 100, 50], "outside the pad right");
+        assert_eq!(px(&img, 257, 146), vec![200, 100, 50], "outside the pad below");
 
-        // A luma difference of exactly the threshold is not a change.
-        let small = gray(256, 160, 6);
-        assert_eq!(gate.observe(&small, t0 + Duration::from_millis(100)), None);
-        // The baseline is still black, so the next step accumulates from 0.
-        let changed = gray(256, 160, 8);
-        assert_eq!(
-            gate.observe(&changed, t0 + Duration::from_millis(200)),
-            Some(vec![0, 0, 256, 160])
-        );
-        assert_eq!(gate.observe(&changed, t0 + Duration::from_millis(300)), None);
-    }
-
-    #[test]
-    fn change_gate_returns_the_changed_rect_in_frame_pixels() {
-        let mut gate = ChangeGate::new(6);
-        let img = Bgra::black(1280, 720);
-        let g0 = ChangeGate::grid(&img);
-        assert_eq!(gate.feed(&g0, 1280, 720), Some(vec![0, 0, 1280, 720]));
-        let mut g = g0.clone();
-        g[20 * 256 + 10] = 255;
-        g[25 * 256 + 20] = 255;
-        // cell -> frame: x=col*5, y=row*4.5; the rect spans both corners.
-        assert_eq!(gate.feed(&g, 1280, 720), Some(vec![50, 90, 55, 27]));
-        assert_eq!(gate.feed(&g, 1280, 720), None);
-
-        // A new frame size is a whole new frame, never a sliver of the old.
-        let small = vec![0u8; 256 * 160];
-        assert_eq!(gate.feed(&small, 256, 160), Some(vec![0, 0, 256, 160]));
-    }
-
-    #[test]
-    fn change_gate_sends_a_heartbeat_after_a_second_of_no_change() {
-        let mut gate = ChangeGate::default();
-        let black = gray(256, 160, 0);
-        let t = Instant::now();
-        assert_eq!(gate.observe(&black, t), Some(vec![0, 0, 256, 160]));
-        assert_eq!(gate.observe(&black, t + Duration::from_millis(999)), None);
-        assert_eq!(gate.observe(&black, t + Duration::from_secs(1)), Some(vec![]));
-        assert_eq!(gate.observe(&black, t + Duration::from_millis(1500)), None);
-
-        // A changed frame restarts the heartbeat clock.
-        let white = gray(256, 160, 255);
-        let changed = gate.observe(&white, t + Duration::from_millis(1600)).unwrap();
-        assert_eq!(changed, vec![0, 0, 256, 160]);
-        assert_eq!(gate.observe(&white, t + Duration::from_millis(2000)), None);
-        assert_eq!(gate.observe(&white, t + Duration::from_millis(2600)), Some(vec![]));
+        // A rect crossing the edge is clipped, never a panic or a wrapped index.
+        mask_screen_rect(&mut img, region, [-50.0, -50.0, 100.0, 100.0]);
+        assert_eq!(px(&img, 0, 0), vec![0, 0, 0]);
+        assert_eq!(px(&img, 40, 40), vec![200, 100, 50]);
     }
 }

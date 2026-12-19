@@ -86,41 +86,6 @@ def _chat(req: dict[str, Any]) -> dict[str, Any]:
     return {"text": text, "provider": name}
 
 
-def _speech_status(req: dict[str, Any]) -> dict[str, Any]:
-    from eddy.audio import local_speech
-    rows = []
-    for spec in local_speech.MODELS:
-        rows.append({"id": spec, "installed": local_speech.installed(spec), "problem": local_speech.problem(spec) or ""})
-    return {"models": rows}
-
-
-def _speech_install(req: dict[str, Any]) -> dict[str, Any]:
-    from eddy.audio import local_speech
-    spec = str(req.get("model") or "")
-    if spec not in local_speech.MODELS:
-        raise ValueError("unknown speech model: " + spec)
-    return {"path": str(local_speech.install(spec))}
-
-
-def _speech_transcribe(req: dict[str, Any]) -> dict[str, Any]:
-    import array, io, wave
-    from eddy.audio.local_speech import LocalTranscription
-    spec = str(req.get("model") or "")
-    raw = base64.b64decode(str(req.get("wav_b64") or ""), validate=True)
-    with wave.open(io.BytesIO(raw), "rb") as w:
-        if w.getsampwidth() != 2:
-            raise ValueError("only 16-bit PCM WAV is supported")
-        channels, rate, frames = w.getnchannels(), w.getframerate(), w.getnframes()
-        pcm = w.readframes(frames)
-        if len(pcm) != frames * channels * 2:
-            raise ValueError("truncated PCM WAV")
-    if channels > 1:
-        samples = array.array("h"); samples.frombytes(pcm)
-        pcm = array.array("h", (sum(samples[i:i+channels]) // channels for i in range(0, len(samples), channels))).tobytes()
-    text = asyncio.run(LocalTranscription(spec, language_hint=str(req.get("language") or "")).transcribe(pcm, rate))
-    return {"text": text}
-
-
 def handle(req: dict[str, Any]) -> dict[str, Any]:
     rid = req.get("id")
     try:
@@ -131,12 +96,6 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
             value = _plan(req)
         elif op == "chat":
             value = _chat(req)
-        elif op == "speech_status":
-            value = _speech_status(req)
-        elif op == "speech_install":
-            value = _speech_install(req)
-        elif op == "speech_transcribe":
-            value = _speech_transcribe(req)
         else:
             raise ValueError("unknown op: " + str(op))
         return {"id": rid, "ok": True, "value": value}

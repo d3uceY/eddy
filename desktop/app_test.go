@@ -41,6 +41,21 @@ func TestNewAppInitializesConfigOnDisk(t *testing.T) {
 	}
 }
 
+func TestHeadlessModeSkipsTrayAndHotkeys(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("EDDY_CONFIG_PATH", filepath.Join(dir, "Eddy", "config", "config.json"))
+	t.Setenv("EDDY_SECRETS_PATH", filepath.Join(dir, "Eddy", "secrets.json"))
+	a := NewApp()
+	a.headless = true
+	a.startHotkeysLocked()
+	a.startTrayLocked()
+	if a.hotkeys != nil || a.tray != nil {
+		a.stopHotkeysLocked()
+		a.stopTrayLocked()
+		t.Fatalf("MCP-only app started desktop chrome: hotkeys=%v tray=%v", a.hotkeys != nil, a.tray != nil)
+	}
+}
+
 func TestAppBackendRunsDemoThroughPythonAndRust(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "Eddy", "config", "config.json")

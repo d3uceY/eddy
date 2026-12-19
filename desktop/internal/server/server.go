@@ -28,6 +28,10 @@ type PlanFrame struct {
 	Width, Height int
 	Seq           uint32
 	Captured      float64 // client clock, from frame.meta
+	// ChangedRect is frame.meta.changed_rect: the gate's changed rect in frame
+	// pixels, empty for a heartbeat, nil when the client does not report one.
+	ChangedRect []int
+	Windows     int // window count the client reported for this frame
 }
 
 // PlanRequest is the context for one planner turn. The Go loop owns turns,
@@ -64,12 +68,9 @@ type Config struct {
 	OwnerToken         string
 	Provider           string
 	Decider            string
-	STT                string
-	VoiceLocal         bool
 	Brain              *brainrpc.Client
 	DeciderEngine      decider.Decider
 	Planner            PlannerFunc
-	OnSay              func(text string)
 	Overlay            DrawOverlay
 	Language           string
 	MaxTurns           int

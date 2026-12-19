@@ -63,6 +63,16 @@ func StepDone() Question {
 	return Question{Name: "step_done", Kind: Predicate, Instructions: "Looking at the latest screenshot, has the expected effect described in the text happened?"}
 }
 
+// NeedsReplan is the stale-plan question asked when the screen changes while
+// the planner is working (the reference's decide.base.needs_replan).
+func NeedsReplan() Question {
+	return Question{
+		Name:         "needs_replan",
+		Kind:         Predicate,
+		Instructions: "Given the latest screenshot and the plan in the text, is the plan stale (the screen changed in a way that makes the remaining steps wrong, e.g. a dialog, error, login wall or a different app appeared)?",
+	}
+}
+
 func Risk(levels int) Question {
 	if levels == 0 {
 		levels = 5

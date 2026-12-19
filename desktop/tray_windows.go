@@ -60,7 +60,7 @@ func (t *trayController) stop() {
 }
 
 func (a *App) startTrayLocked() {
-	if a.tray != nil || a.noTray {
+	if a.tray != nil || a.noTray || a.headless {
 		return
 	}
 	a.tray = startTrayController(a)

@@ -43,13 +43,16 @@ eddy-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--priv
                [--max-width N]
 ```
 
-Screenshots are scaled down by a whole factor to at most 1920 px wide.
-`--max-width N` (320 to 7680) sets another cap. A vision model on this
-computer (Ollama, LM Studio, vLLM) can take over a minute to read a 1920 px
-screenshot on a small GPU or the CPU; `--max-width 1280` sends 960 px on a
-1920-wide screen and answers much sooner (public #1225). The brain gives a
-model server on this computer up to 300 s per read, and a timeout with one
-names this flag.
+Screenshots are scaled to at most 1280 px on the longer edge (box filter, aspect
+kept), the same as the Windows and macOS captures, and change-gated: a
+256 x 160 luma grid and its changed rect go to the brain. A changed frame is
+sent at most four times a second; an unchanged one once a second as a
+heartbeat. `--max-width N` (320 to 7680) sets a different edge cap (the old flag
+name is kept). A vision model on this computer (Ollama, LM Studio, vLLM) can
+take over a minute to read a 1280 px screenshot on a small GPU or the CPU;
+`--max-width 960` sends 960x540 on a 1920-wide screen and answers much sooner
+(public #1225). The brain gives a model server on this computer up to 300 s per
+read, and a timeout with one names this flag.
 
 | Part | X11 | Wayland |
 |---|---|---|

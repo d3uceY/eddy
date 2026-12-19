@@ -112,8 +112,8 @@ pub fn with_cause(why: String, cause: Option<String>) -> String {
 }
 
 /// The Linux client's own flag, after the shared ones in `--help`.
-pub const MAX_WIDTH_USAGE: &str = "       [--max-width N]  scale screenshots down to at most N px wide (default 1920; \
-     1280 helps a slow model on this computer, public #1225)";
+pub const MAX_WIDTH_USAGE: &str =
+    "       [--max-width N]  scale screenshots down to at most N px on the longest edge (default 1280)";
 
 /// Smallest and largest `--max-width`.
 pub const MAX_WIDTH_RANGE: std::ops::RangeInclusive<u32> = 320..=7680;
@@ -406,13 +406,13 @@ mod tests {
     }
 
     #[test]
-    fn the_frame_width_defaults_to_1920_and_follows_the_flag() {
-        assert_eq!(pixels::MAX_FRAME_WIDTH, 1920);
+    fn the_frame_edge_defaults_to_1280_and_follows_the_flag() {
+        assert_eq!(pixels::MAX_FRAME_WIDTH, 1280);
         let before = pixels::frame_width();
         pixels::set_frame_width(1280);
         let canvas = pixels::Canvas::black(1920, 1080);
-        let fitted = canvas.fit_width(pixels::frame_width());
-        assert_eq!((fitted.width, fitted.height), (960, 540), "a whole factor: 1920 / 2");
+        let fitted = canvas.fit(pixels::frame_width());
+        assert_eq!((fitted.width, fitted.height), (1280, 720));
         pixels::set_frame_width(before);
     }
 

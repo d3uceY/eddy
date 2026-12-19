@@ -12,6 +12,7 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use eddy_client_core::backend::{Capture, Frame, Input};
+use eddy_client_core::gate::ChangeGate;
 use eddy_client_core::plan::PlannedEvent;
 use eddy_client_core::privacy::{CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use eddy_client_core::protocol::{DisplayInfo, Mode};
@@ -322,6 +323,8 @@ pub struct X11Capture {
     /// Which redirected frames hold only their app's own pixels.
     paint: RefCell<PaintTracker>,
     private_ok: bool,
+    /// The shared 1280-frame change gate and its one-second heartbeat.
+    gate: ChangeGate,
 }
 
 impl X11Capture {
@@ -349,6 +352,7 @@ impl X11Capture {
             redirected: RefCell::new(HashMap::new()),
             paint: RefCell::new(PaintTracker::default()),
             private_ok,
+            gate: ChangeGate::default(),
         })
     }
 
@@ -539,6 +543,11 @@ impl Drop for X11Capture {
 }
 
 impl Capture for X11Capture {
+    fn poll_interval(&self) -> std::time::Duration {
+        // Up to 4 fps when the screen changes, as the macOS capture does.
+        std::time::Duration::from_millis(250)
+    }
+
     fn displays(&self) -> Vec<DisplayInfo> {
         self.x
             .monitors()
@@ -572,13 +581,17 @@ impl Capture for X11Capture {
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Option<Frame>, String> {
         let (canvas, owner) = self.grab_canvas(display, plan)?;
-        let canvas = canvas.fit_width(pixels::frame_width());
+        let canvas = canvas.fit(pixels::frame_width());
+        let grid = pixels::gate_grid(&canvas);
+        let Some(changed) = self.gate.observe(&grid, canvas.width, canvas.height, Instant::now()) else {
+            return Ok(None);
+        };
         Ok(Some(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,
             width: canvas.width,
             height: canvas.height,
             owner,
-            changed_rect: None,
+            changed_rect: Some(changed),
         }))
     }
 }

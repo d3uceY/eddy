@@ -33,10 +33,10 @@ func TestParseHotkeyChord(t *testing.T) {
 }
 
 func TestStartHotkeysRejectsInvalidAndAllowsEmpty(t *testing.T) {
-	if _, err := startHotkeys(settings.Shortcuts{Open: "Ctrl+Shift+NotAKey"}, func() {}, func() {}, func() {}, func() {}); err == nil {
+	if _, err := startHotkeys(settings.Shortcuts{Open: "Ctrl+Shift+NotAKey"}, func() {}, func() {}); err == nil {
 		t.Fatal("invalid shortcut accepted")
 	}
-	m, err := startHotkeys(settings.Shortcuts{}, func() {}, func() {}, func() {}, func() {})
+	m, err := startHotkeys(settings.Shortcuts{}, func() {}, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,13 +49,6 @@ type Snapshot struct {
 	KeyPresent   map[string]bool     `json:"key_present"`
 	ConfigError  string              `json:"config_error,omitempty"`
 	Memory       MemoryView          `json:"memory"`
-	SpeechModels []SpeechModelState  `json:"speech_models"`
-}
-
-type SpeechModelState struct {
-	ID        string `json:"id"`
-	Installed bool   `json:"installed"`
-	Problem   string `json:"problem,omitempty"`
 }
 
 type MemoryEntryView struct {
@@ -91,17 +84,13 @@ type App struct {
 	backendToken  string
 	backendNote   string
 
-	control         *control.Service
-	noControl       bool
-	hotkeys         *hotkeyManager
-	talkMu          sync.Mutex
-	talkBusy        bool
-	speechMu        sync.Mutex
-	speechInstallMu sync.Mutex
-	speechModels    []SpeechModelState
-	overlay         *overlay.Overlay
-	tray            *trayController
-	noTray          bool
+	control   *control.Service
+	noControl bool
+	hotkeys   *hotkeyManager
+	overlay   *overlay.Overlay
+	tray      *trayController
+	noTray    bool
+	headless  bool // MCP-only helper: no tray icon or global hotkeys
 }
 
 func NewApp() *App {
@@ -238,6 +227,10 @@ func localListenHostPort(raw string) (string, int, error) {
 func (a *App) startBackendLocked() {
 	a.stopBackendLocked()
 	st := a.store.Get()
+	// The setting applies to the app's own top-level windows (main window,
+	// overlay): hidden from Windows.Graphics.Capture unless the user turned
+	// "Show Eddy its own window" on. No backend restart is needed for it.
+	setOwnWindowsCaptureExcluded(!st.LetModelSeeEddy)
 	if !st.AutoStartBrain {
 		a.backendNote = "Start the brain automatically is off."
 		return
@@ -341,8 +334,8 @@ func (a *App) startBackendLocked() {
 			addr = net.JoinHostPort(host, strconv.Itoa(port+i))
 		}
 		candidate := server.New(server.Config{
-			Addr: addr, OwnerToken: token, Provider: spec, Decider: deciderSpec(st), STT: sttDefault(st.VoiceLocalSpec()), VoiceLocal: st.VoiceLocal || st.SpeechModel != "",
-			Brain: brain, Planner: planner, DeciderEngine: engine, OnSay: a.speakReply, Overlay: a.overlay, Language: st.VoiceLanguage, ConfirmSeconds: float64(st.Countdown), CommandTimeout: 30 * time.Second,
+			Addr: addr, OwnerToken: token, Provider: spec, Decider: deciderSpec(st),
+			Brain: brain, Planner: planner, DeciderEngine: engine, Overlay: a.overlay, ConfirmSeconds: float64(st.Countdown), CommandTimeout: 30 * time.Second,
 		})
 		if lastErr = candidate.Start(); lastErr == nil {
 			sv = candidate
@@ -367,14 +360,6 @@ func (a *App) startBackendLocked() {
 	}
 	a.brain = brain
 	a.pybridge = bridge
-	a.speechModels = nil
-	if bridge != nil {
-		sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if ms, err := bridge.SpeechStatus(sctx); err == nil {
-			a.speechModels = speechStateRows(ms)
-		}
-		scancel()
-	}
 	a.backendCancel = cancel
 	a.backendURL = sv.URL()
 	a.backendToken = token
@@ -453,8 +438,8 @@ func findBrainSidecar() string {
 
 func backendRelevantChanged(a, b settings.Settings) bool {
 	return a.BrainURL != b.BrainURL || a.Provider != b.Provider || a.Model != b.Model || a.Decider != b.Decider || a.AutoStartBrain != b.AutoStartBrain ||
-		a.Countdown != b.Countdown || a.VoiceLocal != b.VoiceLocal || a.VoiceLanguage != b.VoiceLanguage || a.SpeechModel != b.SpeechModel || a.LiveProvider != b.LiveProvider ||
-		a.Mode != b.Mode || a.UseRustClient != b.UseRustClient || a.CaptureMode != b.CaptureMode || a.PrivateApp != b.PrivateApp || a.DriveConsent != b.DriveConsent
+		a.Countdown != b.Countdown || a.LiveProvider != b.LiveProvider ||
+		a.Mode != b.Mode || a.UseRustClient != b.UseRustClient || a.CaptureMode != b.CaptureMode || a.PrivateApp != b.PrivateApp || a.DriveConsent != b.DriveConsent || a.LetModelSeeEddy != b.LetModelSeeEddy
 }
 
 // GetSnapshot is called by the React frontend on a short poll.
@@ -494,12 +479,6 @@ func (a *App) GetSnapshot() Snapshot {
 	snap.Memory = MemoryView{Version: 1, Tasks: []MemoryEntryView{}, Preferences: []MemoryEntryView{}}
 	if a.memory != nil {
 		snap.Memory = memoryView(a.memory.Snapshot())
-	}
-	snap.SpeechModels = append([]SpeechModelState{}, a.speechModels...)
-	if len(snap.SpeechModels) == 0 {
-		for _, m := range snap.Options.SpeechModels {
-			snap.SpeechModels = append(snap.SpeechModels, SpeechModelState{ID: m.ID})
-		}
 	}
 	return snap
 }
@@ -784,14 +763,6 @@ func (a *App) ShowWindow() {
 	}
 }
 
-// sttDefault keeps SessionCreated's stt field non-null so the Rust client's
-// disclosure can correctly say there is no hosted speech service.
-func sttDefault(spec string) string {
-	if spec == "" {
-		return "off"
-	}
-	return spec
-}
 func vendorKeyAccount(vendor string) string {
 	switch strings.ToLower(vendor) {
 	case "openrouter":
@@ -911,15 +882,13 @@ func (a *App) stopHotkeysLocked() {
 // failed save: a shortcut can be owned by another program.
 func (a *App) startHotkeysLocked() {
 	a.stopHotkeysLocked()
-	if a.store == nil {
+	if a.store == nil || a.headless {
 		return
 	}
 	sc := a.store.Get().Shortcuts
 	m, err := startHotkeys(sc,
 		func() { go a.ShowWindow() },
 		func() { go a.StopTask() },
-		func() { a.beginTalk() },
-		func() {},
 	)
 	if err != nil {
 		a.backendNote += " Hotkeys unavailable: " + err.Error()
@@ -961,137 +930,4 @@ func (a *App) ActivateTask(id int64) error {
 		return errors.New("the brain is not running")
 	}
 	return sv.ActivateTask(context.Background(), id)
-}
-
-// speakReply is the server OnSay hook. It reads the current voice settings on
-// each reply, so changing them takes effect without a backend restart. Only
-// the system (Windows SAPI) engine is wired; the OpenAI voice engine is not.
-func (a *App) speakReply(text string) {
-	if a.store == nil || text == "" {
-		return
-	}
-	st := a.store.Get()
-	if !st.VoiceOn || st.VoiceEngine != "system" {
-		return
-	}
-	a.speakQueued(text, st.VoiceName, st.VoiceRate)
-}
-
-// SpeakTest plays one short reply through the configured system voice.
-func (a *App) SpeakTest() error {
-	if a.store == nil {
-		return errors.New("settings unavailable")
-	}
-	st := a.store.Get()
-	if !st.VoiceOn {
-		return errors.New("turn Speak replies on first")
-	}
-	if st.VoiceEngine != "system" {
-		return errors.New("the OpenAI voice engine is not ported yet; use the system voice")
-	}
-	a.speakQueued("This is a Eddy test reply.", st.VoiceName, st.VoiceRate)
-	return nil
-}
-
-// speakQueued serializes SAPI calls so back-to-back say events do not talk
-// over one another.
-func (a *App) speakQueued(text, voice string, rate float64) {
-	go func() {
-		a.speechMu.Lock()
-		defer a.speechMu.Unlock()
-		speakWithSystemVoice(text, voice, rate)
-	}()
-}
-
-// beginTalk starts one Windows speech-recognition pass on the hold key.
-// Recognizing already ends at the utterance (or its timeout), so key-up is a
-// no-op; the next press is ignored while one pass is still running.
-func (a *App) beginTalk() {
-	a.talkMu.Lock()
-	if a.talkBusy {
-		a.talkMu.Unlock()
-		return
-	}
-	a.talkBusy = true
-	a.talkMu.Unlock()
-	go func() {
-		defer func() { a.talkMu.Lock(); a.talkBusy = false; a.talkMu.Unlock() }()
-		lang := ""
-		if a.store != nil {
-			lang = a.store.Get().VoiceLanguage
-		}
-		text, err := recognizeSpeechOnce(lang)
-		if err != nil || strings.TrimSpace(text) == "" {
-			return
-		}
-		_, _ = a.Submit(strings.TrimSpace(text))
-	}()
-}
-
-func speechStateRows(ms []pybridge.SpeechModelStatus) []SpeechModelState {
-	out := make([]SpeechModelState, 0, len(ms))
-	for _, m := range ms {
-		out = append(out, SpeechModelState{ID: m.ID, Installed: m.Installed, Problem: m.Problem})
-	}
-	return out
-}
-
-// InstallSpeechModel downloads one of the reference local speech models using
-// local_speech.install (pinned Hugging Face revision, per-file SHA-256). It
-// runs on a separate Python bridge process so the planner stays responsive.
-// The model weights go to the user's ~/.eddy/models, never into the app.
-func (a *App) InstallSpeechModel(spec string) error {
-	a.speechInstallMu.Lock()
-	defer a.speechInstallMu.Unlock()
-	allowed := false
-	for _, m := range optionList().SpeechModels {
-		if m.ID == spec {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
-		return errors.New("unknown speech model: " + spec)
-	}
-	py, script := bundledPython(), bundledFile("python/eddy_pybridge.py")
-	if py == "" || script == "" {
-		return errors.New("bundled Python runtime is unavailable")
-	}
-	var env []string
-	if a.secrets != nil {
-		env = pythonBridgeEnv(nil, a.secrets)
-	} else {
-		env = os.Environ()
-	}
-	c, err := pybridge.Start(py, script, env)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-	if err := c.Ping(ctx); err != nil {
-		return err
-	}
-	if ms, err := c.SpeechStatus(ctx); err == nil {
-		a.mu.Lock()
-		a.speechModels = speechStateRows(ms)
-		a.mu.Unlock()
-		for _, m := range ms {
-			if m.ID == spec && m.Installed {
-				return nil
-			}
-		}
-	}
-	if _, err := c.SpeechInstall(ctx, spec); err != nil {
-		return err
-	}
-	sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
-	if ms, err := c.SpeechStatus(sctx); err == nil {
-		a.mu.Lock()
-		a.speechModels = speechStateRows(ms)
-		a.mu.Unlock()
-	}
-	scancel()
-	return nil
 }

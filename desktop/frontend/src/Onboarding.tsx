@@ -45,8 +45,8 @@ export default function Onboarding({ draft, options, onFinish, onOpenSettings }:
           <aside className="onb-rail">
             <p className="kicker">Set up Eddy</p>
             <div className="rail-mark"><CursorMark size="lg" /></div>
-            <div className="rail-title">Talk. It clicks.</div>
-            <p className="rail-note">A cursor that does what you say.</p>
+            <div className="rail-title">Ask. It clicks.</div>
+            <p className="rail-note">A cursor that does what you ask.</p>
             <div className="rail-steps">
               {STEPS.map((label, i) => <StepItem key={label} n={i + 1} label={label} state={i === step ? "active" : i < step ? "done" : "upcoming"} />)}
             </div>
@@ -56,7 +56,7 @@ export default function Onboarding({ draft, options, onFinish, onOpenSettings }:
               <h1>What this is</h1>
               <p className="onb-lede">Eddy turns what you type into clicks and typing on this PC.</p>
               <div className="onb-rows">
-                <SpecRow icon="pointer" label="Say what you need" />
+                <SpecRow icon="pointer" label="Type what you need" />
                 <SpecRow icon="eye" label="Watch it work" hint="Eddy finds the right spot." />
                 <SpecRow icon="shieldCheck" label="Stay in control" hint="Press Esc twice to stop." />
               </div>

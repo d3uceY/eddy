@@ -21,7 +21,6 @@ const (
 
 // Shortcuts uses human-readable chords on Windows. Empty means "not set".
 type Shortcuts struct {
-	Talk string `json:"talk"`
 	Open string `json:"open"`
 	Stop string `json:"stop"`
 }
@@ -52,17 +51,9 @@ type Settings struct {
 	DisclosureRecipients []string            `json:"disclosure_recipients"`
 	AutoStartBrain       bool                `json:"auto_start_brain"`
 	UpdateDaily          bool                `json:"update_daily"`
-	VoiceLocal           bool                `json:"voice_local"`
-	VoiceLanguage        string              `json:"voice_language"`
-	VoiceOn              bool                `json:"voice_on"`
-	VoiceEngine          string              `json:"voice_engine"`
-	VoiceName            string              `json:"voice_name"`
-	VoiceRate            float64             `json:"voice_rate"`
 	PointerTolerance     string              `json:"pointer_tolerance"`
-	SpeechModel          string              `json:"speech_model"`
 	LiveProvider         string              `json:"live_provider"`
 	MemoryEnabled        bool                `json:"memory_enabled"`
-	MicrophoneUID        string              `json:"microphone_uid"`
 	Shortcuts            Shortcuts           `json:"shortcuts"`
 	LaunchAtLogin        bool                `json:"launch_at_login"`
 	AppNotes             map[string][]string `json:"app_notes,omitempty"`
@@ -77,9 +68,9 @@ func Defaults() Settings {
 		Provider: "Demo", Model: "demo", Decider: "local", ProviderPickedForMe: true,
 		ConfirmRisky: true, Countdown: 3, ShowBuddy: true, FollowCursor: true, Speed: 0.5,
 		DrawingOn: true, DrawingsVisible: true, CursorSpeed: "normal", CaptureMode: "screen",
-		AutoStartBrain: true, VoiceEngine: "system", VoiceRate: 0.5,
+		AutoStartBrain:   true,
 		PointerTolerance: "standard", MemoryEnabled: true,
-		Shortcuts:            Shortcuts{Talk: "Ctrl+Space", Open: "Ctrl+Shift+Space"},
+		Shortcuts:            Shortcuts{Open: "Ctrl+Shift+Space"},
 		DisclosureRecipients: []string{},
 	}
 }
@@ -121,12 +112,6 @@ func Normalize(s Settings) Settings {
 	if s.Speed > 1 {
 		s.Speed = 1
 	}
-	if s.VoiceRate < 0 {
-		s.VoiceRate = 0
-	}
-	if s.VoiceRate > 1 {
-		s.VoiceRate = 1
-	}
 	if s.CursorSpeed != "slow" && s.CursorSpeed != "normal" && s.CursorSpeed != "fast" {
 		s.CursorSpeed = "normal"
 	}
@@ -135,9 +120,6 @@ func Normalize(s Settings) Settings {
 	}
 	if s.PointerTolerance != "sensitive" && s.PointerTolerance != "assistive" {
 		s.PointerTolerance = "standard"
-	}
-	if s.VoiceEngine != "openai" {
-		s.VoiceEngine = "system"
 	}
 	if s.DisclosureRecipients == nil {
 		s.DisclosureRecipients = []string{}
@@ -259,17 +241,4 @@ func (s *Store) write(next Settings) error {
 		return fmt.Errorf("replace settings: %w", err)
 	}
 	return nil
-}
-
-// VoiceLocalSpec mirrors BrainLaunch.Voice: a downloaded on-device model wins
-// over the generic local Whisper server; unknown values never reach a flag.
-func (s Settings) VoiceLocalSpec() string {
-	switch s.SpeechModel {
-	case "parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo":
-		return s.SpeechModel
-	}
-	if s.VoiceLocal {
-		return "whisper-local"
-	}
-	return ""
 }

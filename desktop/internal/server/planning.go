@@ -147,7 +147,14 @@ type plannerTurnResult struct {
 func (s *Session) currentPlanFrame() PlanFrame {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := PlanFrame{JPEG: append([]byte(nil), s.lastFrameJPEG...), Width: s.lastFrameW, Height: s.lastFrameH, Seq: s.lastFrameSeq, Captured: s.lastFrameCaptured}
+	f := PlanFrame{
+		JPEG: append([]byte(nil), s.lastFrameJPEG...), Width: s.lastFrameW, Height: s.lastFrameH,
+		Seq: s.lastFrameSeq, Captured: s.lastFrameCaptured,
+		ChangedRect: append([]int(nil), s.lastFrameChangedRect...), Windows: s.lastFrameWindows,
+	}
+	if s.lastFrameChangedRect != nil && f.ChangedRect == nil {
+		f.ChangedRect = []int{} // keep the heartbeat's empty-but-present rect
+	}
 	if f.Width <= 0 {
 		f.Width = 1280
 	}
@@ -421,6 +428,83 @@ func settleNoVisibleChange(md modes.Mode, moved bool, res plannerTurnResult) (fe
 	return "", ""
 }
 
+// replanMinArea is the reference's replan_min_area: a changed rect smaller
+// than this share of the frame is a caret, counter or pointer, not a stale
+// plan.
+const replanMinArea = 0.02
+
+// smallChange is the reference's _small_change: the client says only a small
+// region changed ([] = none). A window appeared or closed, or the captured
+// area changed size: never small, however few pixels the dialog covers.
+func smallChange(f, base *PlanFrame) bool {
+	if base != nil && (f.Windows != base.Windows || f.Width != base.Width || f.Height != base.Height) {
+		return false
+	}
+	if f.ChangedRect == nil {
+		return false
+	}
+	if len(f.ChangedRect) == 0 {
+		return true
+	}
+	if len(f.ChangedRect) != 4 {
+		return false
+	}
+	area := float64(f.ChangedRect[2]) * float64(f.ChangedRect[3])
+	return area < replanMinArea*float64(f.Width)*float64(f.Height)
+}
+
+// alreadyChanging is the reference's _already_changing: true when this
+// changed rect lies inside an area that changed on its own earlier in the
+// task (a video, a ticker, an animated ad). It records the rect either way.
+// Missing or malformed rects are never already-changed.
+func (s *Session) alreadyChanging(f *PlanFrame) bool {
+	if f == nil || len(f.ChangedRect) != 4 {
+		return false
+	}
+	x, y, w, h := f.ChangedRect[0], f.ChangedRect[1], f.ChangedRect[2], f.ChangedRect[3]
+	const margin = 8
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	known := false
+	for _, a := range s.changingAreas {
+		if x >= a[0]-margin && y >= a[1]-margin && x+w <= a[0]+a[2]+margin && y+h <= a[1]+a[3]+margin {
+			known = true
+			break
+		}
+	}
+	if !known {
+		s.changingAreas = append(s.changingAreas, [4]int{x, y, w, h})
+		if len(s.changingAreas) > 16 {
+			s.changingAreas = s.changingAreas[len(s.changingAreas)-16:]
+		}
+	}
+	return known
+}
+
+// wantsReplan asks the decider whether a screen change makes the current plan
+// stale. The wording and threshold are the Python planner's _replan_watch.
+func (s *Session) wantsReplan(ctx context.Context, task string, confirmed []string, f *PlanFrame) bool {
+	if s.srv.cfg.DeciderEngine == nil {
+		return false
+	}
+	plan := strings.Join(confirmed, "; ")
+	if len(confirmed) > 6 {
+		plan = strings.Join(confirmed[len(confirmed)-6:], "; ")
+	}
+	if plan == "" {
+		plan = task
+	}
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	answers, err := s.srv.cfg.DeciderEngine.Decide(dctx, []decider.Question{decider.NeedsReplan()}, decider.Input{
+		Text: "Task: " + task + "\nPlan so far: " + plan, Images: [][]byte{f.JPEG},
+	})
+	if err != nil || len(answers) == 0 || answers[0].Probability == nil {
+		return false
+	}
+	return *answers[0].Probability >= 0.6
+}
+
 func (s *Session) appNoteName() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -455,6 +539,9 @@ func (s *Session) planTask(ctx context.Context, taskID int64, text string, md mo
 	if maxTurns < 1 {
 		maxTurns = 6
 	}
+	s.mu.Lock()
+	s.changingAreas = nil
+	s.mu.Unlock()
 	confirmed := []string{}
 	feedback := []string{}
 	var prevActions []string
@@ -501,6 +588,15 @@ func (s *Session) planTask(ctx context.Context, taskID int64, text string, md mo
 		if err != nil {
 			s.failTask(taskID, "planner_error", err.Error())
 			return
+		}
+		// The Python planner watches for an unexpected screen change while the
+		// model streams. This bridge call is not streamed, so check once it
+		// returns, before any command runs: a new frame that is not a small
+		// change and not an already-changing area asks whether the plan is stale.
+		if next := s.currentPlanFrame(); next.Seq != f.Seq && !smallChange(&next, &f) &&
+			!s.alreadyChanging(&next) && s.wantsReplan(ctx, text, confirmed, &next) {
+			feedback = append(feedback, "The screen changed unexpectedly; re-plan from the new screenshot.")
+			continue
 		}
 		s.mu.Lock()
 		gate := s.gateHandle

@@ -9,9 +9,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eddy_client_core::backend::{Capture, Frame, Input};
+use eddy_client_core::gate::ChangeGate;
 use eddy_client_core::plan::PlannedEvent;
 use eddy_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
 use eddy_client_core::protocol::{DisplayInfo, Mode};
@@ -316,6 +317,8 @@ pub struct PortalCapture {
     frames: Box<dyn FrameSource>,
     /// Private mode: the app instance the user picked the window for.
     target: Option<TargetBinding>,
+    /// The shared 1280-frame change gate and its one-second heartbeat.
+    gate: ChangeGate,
 }
 
 impl PortalCapture {
@@ -324,6 +327,7 @@ impl PortalCapture {
             session,
             frames,
             target,
+            gate: ChangeGate::default(),
         }
     }
 
@@ -343,6 +347,11 @@ impl PortalCapture {
 }
 
 impl Capture for PortalCapture {
+    fn poll_interval(&self) -> Duration {
+        // Up to 4 fps when the screen changes, as the macOS capture does.
+        Duration::from_millis(250)
+    }
+
     fn displays(&self) -> Vec<DisplayInfo> {
         let Some(b) = self.bounds() else { return Vec::new() };
         let scale = self.frame_size().map(|f| f[0] as f64 / b[2]).unwrap_or(1.0);
@@ -391,13 +400,17 @@ impl Capture for PortalCapture {
             (true, Some(t)) if self.session.stream.source_type == Some(portal::SOURCE_WINDOW) => Some(t),
             (true, _) => return Err("Private mode without a window stream".into()),
         };
-        let canvas = canvas.fit_width(pixels::frame_width());
+        let canvas = canvas.fit(pixels::frame_width());
+        let grid = pixels::gate_grid(&canvas);
+        let Some(changed) = self.gate.observe(&grid, canvas.width, canvas.height, Instant::now()) else {
+            return Ok(None);
+        };
         Ok(Some(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,
             width: canvas.width,
             height: canvas.height,
             owner,
-            changed_rect: None,
+            changed_rect: Some(changed),
         }))
     }
 }

@@ -1,10 +1,9 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type IconName = "settings" | "microphone" | "cpu" | "shieldCheck" | "keyboard" | "eyeOff" | "info" | "pointer" | "clock" | "pen" | "eye" | "mouse" | "volume" | "cloud" | "lock" | "list" | "check" | "sun" | "server" | "power" | "refresh" | "history" | "screen" | "chevron" | "key";
+export type IconName = "settings" | "cpu" | "shieldCheck" | "keyboard" | "eyeOff" | "info" | "pointer" | "clock" | "pen" | "eye" | "mouse" | "lock" | "list" | "check" | "sun" | "server" | "power" | "refresh" | "history" | "screen" | "chevron" | "key";
 
 const ICONS: Record<IconName, ReactNode> = {
   settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>,
-  microphone: <><rect x="9" y="3" width="6" height="10" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7" /></>,
   cpu: <><rect x="5" y="5" width="14" height="14" rx="2" /><rect x="9" y="9" width="6" height="6" rx="1" /><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" /></>,
   shieldCheck: <><path d="M12 3 5 6v5c0 4.5 2.9 7.8 7 9 4.1-1.2 7-4.5 7-9V6l-7-3Z" /><path d="m9 12 2 2 4-4" /></>,
   keyboard: <><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M8 14h8" /></>,
@@ -15,8 +14,6 @@ const ICONS: Record<IconName, ReactNode> = {
   pen: <><path d="m4 20 4.5-1 9.5-9.5a2.12 2.12 0 0 0-3-3L5.5 16 4 20Z" /><path d="m14 6 4 4" /></>,
   eye: <><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="3" /></>,
   mouse: <><rect x="7" y="3" width="10" height="18" rx="5" /><path d="M12 7v4" /></>,
-  volume: <><path d="M11 5 6 9H3v6h3l5 4V5Z" /><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18.5 6.5a8 8 0 0 1 0 11" /></>,
-  cloud: <path d="M7 18a4 4 0 1 1 .8-7.9A5 5 0 0 1 17.5 10 4 4 0 0 1 17 18H7Z" />,
   lock: <><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
   list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
   check: <path d="m5 12 4 4L19 6" />,

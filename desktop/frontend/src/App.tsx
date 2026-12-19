@@ -207,16 +207,6 @@ export default function App() {
     try { await call("ActivateTask", taskId); setMessage("Task activated."); await refreshSnap(); }
     catch (e) { setMessage(errMessage(e)); }
   };
-  const installSpeechModel = async (spec: string) => {
-    setBusy(true); setMessage("Downloading speech model...");
-    try { await call("InstallSpeechModel", spec); setMessage("Speech model downloaded."); await refreshSnap(); }
-    catch (e) { setMessage(errMessage(e)); }
-    finally { setBusy(false); }
-  };
-  const testVoice = async () => {
-    try { await call("SpeakTest"); setMessage("Playing a test reply."); }
-    catch (e) { setMessage(errMessage(e)); }
-  };
   const clearMemory = async () => {
     try { await call("ClearMemory"); setMessage("Memory cleared."); await refreshSnap(); }
     catch (e) { setMessage(errMessage(e)); }
@@ -259,9 +249,9 @@ export default function App() {
         <SettingsView
           draft={draft} options={snap.options} keyPresent={snap.key_present} version={snap.version} configPath={snap.config_path}
           memory={snap.memory ?? { version: 1, tasks: [], preferences: [] }}
-          speechModels={snap.speech_models ?? []} busy={busy} onSave={save}
-          onChange={setDraft} onSaveKey={saveKey} onClearKey={clearKey} onAddNote={addNote} onRemoveNotes={removeNotes} onClearMemory={clearMemory} onTestVoice={testVoice}
-          onInstallSpeechModel={installSpeechModel} onRunOnboarding={runOnboardingAgain} onReset={reset} onDiagnostic={diagnostic}
+          busy={busy} onSave={save}
+          onChange={setDraft} onSaveKey={saveKey} onClearKey={clearKey} onAddNote={addNote} onRemoveNotes={removeNotes} onClearMemory={clearMemory}
+          onRunOnboarding={runOnboardingAgain} onReset={reset} onDiagnostic={diagnostic}
         />
       )}
     </div>

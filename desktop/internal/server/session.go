@@ -33,35 +33,36 @@ type Session struct {
 	cancel context.CancelFunc
 	closed bool
 
-	modes             []modes.Mode
-	mode              modes.Mode
-	owner             bool
-	ownerProof        string
-	confirmations     bool
-	driveConsent      bool
-	platform          string
-	targetApp         *string
-	capture           string
-	capabilities      map[string]bool
-	appNotes          bool
-	state             protocol.ClientStateData
-	memory            string
-	elements          *elementTable
-	frameChanges      uint64
-	routines          routineSet
-	pendingRoutine    *routine
-	status            string
-	gateHandle        string
-	audio             []byte
-	audioOverflow     bool
-	lastFrameSeq      uint32
-	lastFrameCaptured float64
-	lastFrameW        int
-	lastFrameH        int
-	lastFrameJPEG     []byte
-	displays          []protocol.Display
-	frameMaps         map[uint32]frameMap
-	frameMapOrder     []uint32
+	modes                []modes.Mode
+	mode                 modes.Mode
+	owner                bool
+	ownerProof           string
+	confirmations        bool
+	driveConsent         bool
+	platform             string
+	targetApp            *string
+	capture              string
+	capabilities         map[string]bool
+	appNotes             bool
+	state                protocol.ClientStateData
+	memory               string
+	elements             *elementTable
+	frameChanges         uint64
+	routines             routineSet
+	pendingRoutine       *routine
+	status               string
+	gateHandle           string
+	lastFrameSeq         uint32
+	lastFrameCaptured    float64
+	lastFrameW           int
+	lastFrameH           int
+	lastFrameJPEG        []byte
+	lastFrameChangedRect []int
+	lastFrameWindows     int
+	changingAreas        [][4]int
+	displays             []protocol.Display
+	frameMaps            map[uint32]frameMap
+	frameMapOrder        []uint32
 
 	busy            bool
 	currentTask     int64
@@ -90,7 +91,7 @@ func (s *Server) accept(conn *websocket.Conn) {
 	ss := &Session{
 		srv: s, ws: conn, id: "s_" + randomHex(12), ctx: ctx, cancel: cancel,
 		pendingResults: map[string]chan protocol.CommandResult{}, pendingConfirms: map[string]chan bool{}, pendingAX: map[string]chan protocol.AXResultData{},
-		status: "Listening", audio: []byte{},
+		status: "Listening",
 	}
 	if hf := ss.handshake(); hf != nil {
 		msg := "invalid session.create or missing consent"
@@ -228,12 +229,7 @@ func (s *Session) afterHandshake() error {
 	provider := s.srv.cfg.Provider
 	deciderName := s.srv.cfg.Decider
 	data := protocol.SessionCreatedData{Session: s.id, Brain: "eddy/0.2", Provider: &provider, Decider: &deciderName}
-	if s.srv.cfg.STT != "" {
-		stt := s.srv.cfg.STT
-		data.STT = &stt
-	}
 	data.Routines = s.capabilities["routines"]
-	data.VoiceLocal = s.srv.cfg.VoiceLocal
 	data.OwnerProof = s.ownerProof
 	if err := s.emit(protocol.SessionCreated, data); err != nil {
 		return err
@@ -359,6 +355,12 @@ func (s *Session) handleText(raw []byte) {
 		s.mu.Lock()
 		if d.Seq == s.lastFrameSeq {
 			s.lastFrameCaptured = d.Captured
+			if d.ChangedRect != nil {
+				s.lastFrameChangedRect = append([]int{}, d.ChangedRect...)
+			} else {
+				s.lastFrameChangedRect = nil
+			}
+			s.lastFrameWindows = d.Windows
 		}
 		if d.Width > 0 {
 			s.lastFrameW = d.Width
@@ -487,8 +489,6 @@ func (s *Session) handleText(raw []byte) {
 		}
 	case protocol.LiveStop:
 		// Accepted and ignored by this phase. It cannot post input.
-	case protocol.InputAudioEnd:
-		_ = s.emitError("audio", "Speech input is not available in this Windows preview")
 	default:
 		// A future/unknown client event cannot act; report it the same way the
 		// Python hub reports a bad event rather than silently pretending it ran.
@@ -523,22 +523,11 @@ func (s *Session) handleBinary(data []byte) {
 		s.lastFrameSeq = h.Seq
 		s.lastFrameW, s.lastFrameH = cfg.Width, cfg.Height
 		s.lastFrameJPEG = cp
+		s.lastFrameChangedRect = nil
+		s.lastFrameWindows = 0
 		s.mu.Unlock()
 		s.srv.storeFrame(&Frame{JPEG: cp, Seq: h.Seq, Width: cfg.Width, Height: cfg.Height})
-	case protocol.MediaAudio:
-		if len(payload)%2 != 0 {
-			_ = s.emitError("bad_event", "Invalid event or busy session")
-			return
-		}
-		s.mu.Lock()
-		if !s.audioOverflow && len(s.audio)+len(payload) <= protocol.MaxTalkBytes {
-			s.audio = append(s.audio, payload...)
-		} else {
-			s.audioOverflow = true
-		}
-		s.mu.Unlock()
 	default:
-		// kind 3 is the agent's own voice (not sent to this brain in phase 1).
 	}
 }
 
@@ -558,13 +547,7 @@ func (s *Session) emit(typ string, data any) error {
 	if err != nil {
 		return err
 	}
-	err = s.writeEnvelope(e)
-	if err == nil && typ == protocol.Say && s.srv.cfg.OnSay != nil {
-		if d, ok := data.(protocol.SayData); ok && strings.TrimSpace(d.Text) != "" {
-			s.srv.cfg.OnSay(d.Text)
-		}
-	}
-	return err
+	return s.writeEnvelope(e)
 }
 
 func (s *Session) emitError(code, message string) error {

@@ -59,40 +59,8 @@ func bindHotkey(chord string, action func()) (*runningHotkey, error) {
 	return r, nil
 }
 
-// bindHoldHotkey listens to both press and release for hold-to-talk.
-func bindHoldHotkey(chord string, down, up func()) (*runningHotkey, error) {
-	mods, key, err := parseHotkeyChord(chord)
-	if err != nil {
-		return nil, err
-	}
-	hk := hotkey.New(mods, key)
-	if err := hk.Register(); err != nil {
-		return nil, fmt.Errorf("%q: %w", chord, err)
-	}
-	r := &runningHotkey{hk: hk, done: make(chan struct{}), stopped: make(chan struct{})}
-	downCh := hk.Keydown()
-	upCh := hk.Keyup()
-	go func() {
-		defer close(r.stopped)
-		for {
-			select {
-			case <-downCh:
-				down()
-			case <-upCh:
-				if up != nil {
-					up()
-				}
-			case <-r.done:
-				return
-			}
-		}
-	}()
-	return r, nil
-}
-
-// startHotkeys registers all three shortcuts from the Swift UI. Open and Stop
-// use press events; Talk gets both edges for hold-to-talk.
-func startHotkeys(sc settings.Shortcuts, onOpen, onStop, onTalkDown, onTalkUp func()) (*hotkeyManager, error) {
+// startHotkeys registers the Open and Stop shortcuts.
+func startHotkeys(sc settings.Shortcuts, onOpen, onStop func()) (*hotkeyManager, error) {
 	m := &hotkeyManager{}
 	if strings.TrimSpace(sc.Open) != "" {
 		r, err := bindHotkey(sc.Open, onOpen)
@@ -107,14 +75,6 @@ func startHotkeys(sc settings.Shortcuts, onOpen, onStop, onTalkDown, onTalkUp fu
 		if err != nil {
 			m.Stop()
 			return nil, fmt.Errorf("Stop shortcut: %w", err)
-		}
-		m.running = append(m.running, r)
-	}
-	if strings.TrimSpace(sc.Talk) != "" {
-		r, err := bindHoldHotkey(sc.Talk, onTalkDown, onTalkUp)
-		if err != nil {
-			m.Stop()
-			return nil, fmt.Errorf("Talk shortcut: %w", err)
 		}
 		m.running = append(m.running, r)
 	}

@@ -132,35 +132,53 @@ impl Canvas {
         n * (y2 - y1) as usize
     }
 
-    /// Box-average down by an integer factor so the width is at most `max_w`.
-    pub fn fit_width(self, max_w: u32) -> Canvas {
-        if self.width <= max_w || max_w == 0 {
+    /// Scale down until neither edge is over `max_edge` (box filter, aspect
+    /// kept), the same long-edge cap as the Windows and macOS captures.
+    pub fn fit(self, max_edge: u32) -> Canvas {
+        let edge = max_edge.max(1);
+        if self.width == 0 || self.height == 0 {
             return self;
         }
-        let k = self.width.div_ceil(max_w) as usize;
-        let (w, h) = (self.width as usize / k, self.height as usize / k);
-        let mut rgb = vec![0u8; w * h * 3];
-        for y in 0..h {
-            for x in 0..w {
-                let mut sum = [0u32; 3];
-                for yy in 0..k {
-                    let row = (y * k + yy) * self.width as usize;
-                    for xx in 0..k {
-                        let p = (row + x * k + xx) * 3;
-                        for (s, v) in sum.iter_mut().zip(&self.rgb[p..p + 3]) {
-                            *s += *v as u32;
+        if self.height <= self.width.max(edge) {
+            if self.width <= edge {
+                return self;
+            }
+            let h = ((self.height as u64 * edge as u64) / self.width as u64).max(1) as u32;
+            return self.resize(edge, h);
+        }
+        // A narrow crop may already be one pixel wide.
+        let w = ((self.width as u64 * edge as u64) / self.height as u64).max(1) as u32;
+        self.resize(w, edge)
+    }
+
+    fn resize(self, w: u32, h: u32) -> Canvas {
+        let (sw, sh) = (self.width as usize, self.height as usize);
+        let mut rgb = vec![0u8; w as usize * h as usize * 3];
+        for y in 0..h as usize {
+            let y0 = y as u64 * sh as u64 / h as u64;
+            let y1 = ((y as u64 + 1) * sh as u64 / h as u64).max(y0 + 1);
+            for x in 0..w as usize {
+                let x0 = x as u64 * sw as u64 / w as u64;
+                let x1 = ((x as u64 + 1) * sw as u64 / w as u64).max(x0 + 1);
+                let mut acc = [0u64; 3];
+                for sy in y0..y1 {
+                    for sx in x0..x1 {
+                        let p = (sy as usize * sw + sx as usize) * 3;
+                        for (a, v) in acc.iter_mut().zip(&self.rgb[p..p + 3]) {
+                            *a += *v as u64;
                         }
                     }
                 }
-                let d = (y * w + x) * 3;
-                for (out, s) in rgb[d..d + 3].iter_mut().zip(sum) {
-                    *out = (s / (k * k) as u32) as u8;
+                let n = (y1 - y0) * (x1 - x0);
+                let d = (y * w as usize + x) * 3;
+                for (out, a) in rgb[d..d + 3].iter_mut().zip(acc) {
+                    *out = (a / n) as u8;
                 }
             }
         }
         Canvas {
-            width: w as u32,
-            height: h as u32,
+            width: w,
+            height: h,
             rgb,
         }
     }
@@ -187,14 +205,15 @@ pub fn to_canvas(rect: [f64; 4], region: [f64; 4], size: [u32; 2]) -> [i64; 4] {
     [x, y, (rect[2] * sx).round() as i64, (rect[3] * sy).round() as i64]
 }
 
-/// Frames wider than this are scaled down before encoding, unless
-/// `--max-width` says otherwise (`set_frame_width`).
-pub const MAX_FRAME_WIDTH: u32 = 1920;
+/// Frames with a longer edge above this are scaled down before encoding,
+/// unless `--max-width` says otherwise (`set_frame_width`). The flag name is
+/// kept from the old width-only cap.
+pub const MAX_FRAME_WIDTH: u32 = 1280;
 
-/// The width cap this run uses: MAX_FRAME_WIDTH, or `--max-width N`. A slow
+/// The edge cap this run uses: MAX_FRAME_WIDTH, or `--max-width N`. A slow
 /// model on this computer answers much sooner with smaller screenshots
-/// (public #1225). `Canvas::fit_width` scales by a whole factor, so 1280 on a
-/// 1920-wide screen sends 960 px.
+/// (public #1225). `Canvas::fit` resamples to at most N px on the longer edge:
+/// 1280 turns a 1920x1080 screen into 1280x720.
 static FRAME_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MAX_FRAME_WIDTH);
 
 pub fn frame_width() -> u32 {
@@ -203,6 +222,14 @@ pub fn frame_width() -> u32 {
 
 pub fn set_frame_width(width: u32) {
     FRAME_WIDTH.store(width, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The shared change gate's 256 x 160 luma grid from this RGB canvas.
+pub fn gate_grid(img: &Canvas) -> Vec<u8> {
+    eddy_client_core::gate::luma_grid(img.width, img.height, |x, y| {
+        let o = (y * img.width as usize + x) * 3;
+        (img.rgb[o], img.rgb[o + 1], img.rgb[o + 2])
+    })
 }
 pub const JPEG_QUALITY: u8 = 70;
 
@@ -299,7 +326,7 @@ mod tests {
     fn downscales_and_encodes_jpeg() {
         let mut c = Canvas::black(8, 4);
         c.rgb.iter_mut().step_by(3).for_each(|r| *r = 200);
-        let small = c.fit_width(4);
+        let small = c.fit(4);
         assert_eq!((small.width, small.height, small.rgb[0]), (4, 2, 200));
         let jpeg = small.jpeg(JPEG_QUALITY).unwrap();
         assert_eq!(&jpeg[..2], &[0xff, 0xd8]);
@@ -307,5 +334,24 @@ mod tests {
             to_canvas([110.0, 120.0, 50.0, 40.0], [100.0, 100.0, 200.0, 100.0], [400, 200]),
             [20, 40, 100, 80]
         );
+    }
+
+    #[test]
+    fn fit_caps_the_longer_edge_at_the_macos_default() {
+        for ((w, h), (ew, eh)) in [
+            ((1920, 1080), (1280, 720)),
+            ((2560, 1440), (1280, 720)),
+            ((3840, 2160), (1280, 720)),
+            ((3440, 1440), (1280, 535)),
+            ((1280, 720), (1280, 720)),
+            ((640, 480), (640, 480)),
+            ((1080, 1920), (720, 1280)),
+            ((1001, 3000), (427, 1280)),
+            ((1, 2160), (1, 1280)),
+            ((2, 4096), (1, 1280)),
+        ] {
+            let out = Canvas::black(w, h).fit(1280);
+            assert_eq!((out.width, out.height), (ew, eh), "{w}x{h}");
+        }
     }
 }

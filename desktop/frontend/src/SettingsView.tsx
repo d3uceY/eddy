@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { MemoryContents, OptionList, Settings, SpeechModelState } from "./types";
+import type { MemoryContents, OptionList, Settings } from "./types";
 import { Button, CursorMark, GroupCard, Icon, type IconName, KeyCap, RangeControl, SelectPill, SpecRow, Toggle } from "./components";
 
-type Pane = "general" | "voice" | "models" | "safety" | "shortcuts" | "privacy" | "about";
+type Pane = "general" | "models" | "safety" | "shortcuts" | "privacy" | "about";
 const PANES: { id: Pane; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "settings" },
-  { id: "voice", label: "Voice", icon: "microphone" },
   { id: "models", label: "Models", icon: "cpu" },
   { id: "safety", label: "Safety", icon: "shieldCheck" },
   { id: "shortcuts", label: "Shortcuts", icon: "keyboard" },
@@ -14,18 +13,11 @@ const PANES: { id: Pane; label: string; icon: IconName }[] = [
 ];
 const COPY: Record<Pane, { title: string; sub: string }> = {
   general: { title: "General", sub: "How Eddy acts day to day." },
-  voice: { title: "Voice", sub: "How Eddy listens and speaks." },
   models: { title: "Models", sub: "Choose how Eddy thinks." },
   safety: { title: "Safety", sub: "Decide what Eddy can do on its own." },
-  shortcuts: { title: "Shortcuts", sub: "Keys for talking, opening the box and stopping." },
+  shortcuts: { title: "Shortcuts", sub: "Keys for opening the box and stopping." },
   privacy: { title: "Privacy", sub: "What Eddy sees and what it remembers." },
   about: { title: "About", sub: "Version and app info." },
-};
-const SPEECH_NOTES: Record<string, string> = {
-  "parakeet:v3": "Recommended.",
-  "canary:180m-flash": "Fast. Fewer languages.",
-  "whisper:small": "Lightweight. 99 languages.",
-  "whisper:turbo": "Accurate. Uses more memory.",
 };
 function nice(value: string): string { return value ? value[0].toUpperCase() + value.slice(1) : value; }
 
@@ -37,9 +29,6 @@ interface Props {
   configPath: string;
   memory: MemoryContents;
   onClearMemory: () => Promise<void>;
-  onTestVoice: () => Promise<void>;
-  speechModels: SpeechModelState[];
-  onInstallSpeechModel: (spec: string) => Promise<void>;
   onChange: (next: Settings) => void;
   onSaveKey: (account: string, value: string) => Promise<void>;
   onClearKey: (account: string) => Promise<void>;
@@ -61,16 +50,11 @@ export default function SettingsView(props: Props) {
   const [noteApp, setNoteApp] = useState("");
   const [noteText, setNoteText] = useState("");
   const [report, setReport] = useState("");
-  const [speechBusy, setSpeechBusy] = useState("");
-  const installSpeech = async (id: string) => { setSpeechBusy(id); try { await props.onInstallSpeechModel(id); } finally { setSpeechBusy(""); } };
   useEffect(() => { paneRef.current?.scrollTo({ top: 0 }); }, [pane]);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...draft, [key]: value });
   const modeOptions = options.modes.filter((m) => m !== "drive" || draft.drive_consent).map((m) => ({ value: m as Settings["mode"], label: nice(m) }));
   const providerOptions = options.providers.map((p) => ({ value: p.name, label: p.name }));
   const countdownOptions = Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: `${i + 1} sec` }));
-  const languageOptions = options.voice_languages.map((l) => ({ value: l.code, label: l.name }));
-  const speechOptions = [{ value: "", label: "Cloud" }, ...options.speech_models.map((m) => ({ value: m.id, label: m.name }))];
-  const voiceEngineOptions: { value: Settings["voice_engine"]; label: string }[] = options.voice_engines.map((e) => ({ value: e as Settings["voice_engine"], label: e === "system" ? "On this PC" : "OpenAI (cloud)" }));
   const pointerOptions = options.pointer_tolerances.map((p) => ({ value: p as Settings["pointer_tolerance"], label: nice(p) }));
   const cursorSpeedOptions = options.cursor_speeds.map((s) => ({ value: s as Settings["cursor_speed"], label: nice(s) }));
   const notes = draft.app_notes ?? {};
@@ -109,49 +93,6 @@ export default function SettingsView(props: Props) {
           <GroupCard title="Setup" icon="refresh">
             <div className="setup-line"><strong>Need the steps again?</strong><Button tone="quiet" onClick={props.onRunOnboarding}>Run setup again</Button></div>
           </GroupCard>
-        </div>
-      </div>
-    </div>
-  );
-
-  const voice = (
-    <div className="pane-body">
-      <div className="voice-grid">
-        <div className="voice-col">
-          <GroupCard title="Microphone" icon="microphone">
-            <SpecRow icon="microphone" label="Device" hint="Leave blank for the default." control={<input className="field-input" aria-label="Device" placeholder="System default" value={draft.microphone_uid} onChange={(e) => set("microphone_uid", e.target.value)} />} />
-          </GroupCard>
-          <GroupCard title="Speech to text" icon="microphone">
-            <SpecRow icon="lock" label="Voice stays on this PC" control={<Toggle checked={draft.voice_local} onChange={(v) => set("voice_local", v)} label="Voice stays on this PC" />} />
-            <SpecRow icon="list" label="Language" hint="The language you speak." control={<SelectPill ariaLabel="Language" value={draft.voice_language} options={languageOptions} onChange={(v) => set("voice_language", v)} />} />
-            <SpecRow icon="cloud" label="Speech recognition" hint="Choose how speech becomes text." control={<SelectPill ariaLabel="Speech recognition" value={draft.speech_model} options={speechOptions} onChange={(v) => set("speech_model", v)} />} />
-            <div className="speech-models">
-              <div className="speech-models-head"><span className="kicker">Speech models</span></div>
-              <div className="speech-grid">
-                {options.speech_models.map((m) => {
-                  const state = props.speechModels.find((s) => s.id === m.id);
-                  return (
-                    <div className="speech-model" key={m.id}>
-                      <div className="speech-top"><span className="speech-name">{m.name}</span><span className="speech-size">{m.size}</span></div>
-                      <p>{SPEECH_NOTES[m.id] ?? m.note}</p>
-                      {state?.problem ? <p className="speech-problem">{state.problem}</p> : null}
-                      <div className="speech-foot">{state?.installed ? <span className="speech-ready"><i />Ready</span> : <button type="button" className="mini-link" disabled={speechBusy !== ""} onClick={() => installSpeech(m.id)}>{speechBusy === m.id ? "Downloading..." : "Download"}</button>}</div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </GroupCard>
-        </div>
-        <div className="voice-col">
-          <GroupCard title="Spoken replies" icon="volume">
-            <SpecRow icon="volume" label="Speak replies" hint="Read answers aloud. They always appear on screen." control={<Toggle checked={draft.voice_on} onChange={(v) => set("voice_on", v)} label="Speak replies" />} />
-            <SpecRow icon="cpu" label="Where replies play" control={<SelectPill ariaLabel="Where replies play" value={draft.voice_engine} options={voiceEngineOptions} onChange={(v) => set("voice_engine", v)} />} />
-            <SpecRow icon="microphone" label="Voice" hint="Leave blank for the default voice." control={<input className="field-input" aria-label="Voice" placeholder="Default" value={draft.voice_name} onChange={(e) => set("voice_name", e.target.value)} />} />
-            <SpecRow icon="clock" label="Rate" control={<RangeControl value={draft.voice_rate} onChange={(v) => set("voice_rate", v)} min={0} max={1} step={0.05} label="Rate" format={(v) => v.toFixed(2)} />} />
-            <div className="test-reply">{draft.voice_on ? null : <span>Turn Speak replies on to try it.</span>}<Button tone="quiet" disabled={!draft.voice_on} onClick={() => { void props.onTestVoice(); }}>Play a test reply</Button></div>
-          </GroupCard>
-          <GroupCard title="Live" icon="sun"><p className="live-note">Live mode is not available yet.</p></GroupCard>
         </div>
       </div>
     </div>
@@ -216,12 +157,11 @@ export default function SettingsView(props: Props) {
       <div className="shortcuts-grid">
         <div className="shortcuts-main">
           <GroupCard title="Keys" icon="keyboard">
-            <SpecRow icon="keyboard" label="Push to talk (hold)" control={<input className="shortcut-input" style={{ width: `${Math.max(11, draft.shortcuts.talk.length + 2)}ch` }} aria-label="Push to talk" value={draft.shortcuts.talk} onChange={(e) => set("shortcuts", { ...draft.shortcuts, talk: e.target.value })} />} />
             <SpecRow icon="list" label="Open the command box" control={<input className="shortcut-input" style={{ width: `${Math.max(17, draft.shortcuts.open.length + 2)}ch` }} aria-label="Open the command box" value={draft.shortcuts.open} onChange={(e) => set("shortcuts", { ...draft.shortcuts, open: e.target.value })} placeholder="Ctrl+Shift+Space" />} />
             <SpecRow icon="shieldCheck" label="Stop everything" hint="Always on." control={<span className="keys"><KeyCap>Esc</KeyCap><KeyCap>Esc</KeyCap></span>} />
             <SpecRow icon="power" label="Also stop with" control={<input className="shortcut-input" style={{ width: `${Math.max(9, (draft.shortcuts.stop || "Not set").length + 2)}ch` }} aria-label="Also stop with" value={draft.shortcuts.stop} onChange={(e) => set("shortcuts", { ...draft.shortcuts, stop: e.target.value })} placeholder="Not set" />} />
             <SpecRow icon="check" label="Confirm / cancel" control={<span className="keys"><KeyCap>Return</KeyCap><span className="slash">/</span><KeyCap>Esc</KeyCap></span>} />
-            <div className="shortcut-actions"><Button tone="ghost" onClick={() => set("shortcuts", { ...draft.shortcuts, talk: "Ctrl+Space" })}>Restore Ctrl+Space</Button><Button tone="ghost" onClick={() => set("shortcuts", { ...draft.shortcuts, open: "Ctrl+Shift+Space" })}>Restore Ctrl+Shift+Space</Button></div>
+            <div className="shortcut-actions"><Button tone="ghost" onClick={() => set("shortcuts", { ...draft.shortcuts, open: "Ctrl+Shift+Space" })}>Restore Ctrl+Shift+Space</Button></div>
           </GroupCard>
         </div>
         <aside className="shortcut-help">
@@ -326,7 +266,6 @@ export default function SettingsView(props: Props) {
           {pane === "about" ? null : <div className="save-box"><span className="save-note">Nothing changes until you save.</span><Button onClick={props.onSave} disabled={props.busy}>Save settings</Button></div>}
         </header>
         {pane === "general" && general}
-        {pane === "voice" && voice}
         {pane === "models" && models}
         {pane === "safety" && safety}
         {pane === "shortcuts" && shortcuts}

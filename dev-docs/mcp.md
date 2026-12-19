@@ -6,7 +6,9 @@
 
 `control.Serve` listens on `127.0.0.1` on an ephemeral port. It writes `{port, token}` to `%APPDATA%\Eddy\control.json`, beside the config folder. The server checks the bearer token in constant time. The endpoint exists only while the app is running.
 
-The MCP process reads `control.json`, then sends the same operations the UI uses to `server.Server` and its active `Session`. That is why the current mode, confirmation rules, and safety gate apply to MCP actions too. If MCP starts before the app, there is no live session or control file to use; start the app first.
+The MCP process reads `control.json`, then sends the same operations the UI uses to `server.Server` and its active `Session`. That is why the current mode, confirmation rules, and safety gate apply to MCP actions too.
+
+If no desktop control channel answers, the same process starts a private, headless App with its own brain and serves the tools against that. It has no window, tray icon, or global hotkeys. The helper is separate from the desktop app: quitting the app does not stop it, and an MCP client such as the DeepSeek Harness connector may start it again after it exits. Its tray Quit belongs only to the desktop app. The helper still follows the saved capture settings and can start `eddy-windows.exe`.
 
 ## Tools
 

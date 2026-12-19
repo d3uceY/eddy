@@ -8,6 +8,8 @@ A Windows desktop port of Eddy. One executable, built with **CGO_ENABLED=0**, em
 
 The original Swift/macOS app and Python brain remain the reference. Nothing under reference/ is modified.
 
+The Windows app has no speech features: no microphone capture, speech input, spoken replies, or speech models. Those desktop features and their model downloads were removed on 2026-12-19.
+
 ## Build
 
 ~~~powershell
@@ -49,7 +51,7 @@ Runtime data:
 | Extracted Rust/Python runtimes | %LOCALAPPDATA%\Eddy\runtime\<bundle-hash>\bundled\ |
 | Built executable | desktop\build\bin\eddy.exe |
 
-API keys are never written to config.json. config.json is created when the app loads if it is missing, using the same defaults as the Swift AppState (Windows chords: Ctrl+Space and Ctrl+Shift+Space).
+API keys are never written to config.json. config.json is created when the app loads if it is missing, using the same defaults as the Swift AppState (Windows chord: Ctrl+Shift+Space).
 
 ## Live request path
 
@@ -74,8 +76,11 @@ onboarding/Demo do not capture the screen.
 
 ## Phase log
 
+Phases 33, 36, 39 and 42 record speech work that was later removed; they are kept only as history.
+
 | Phase | Result | Checks |
 |---|---|---|
+| 52. Speech removed | Removed the Voice pane, talk hotkey, Windows Speech recognition, SAPI replies, speech model downloads, bridge speech ops, bundled audio package and bundled ONNX/NumPy runtime. No microphone capture path remains in the Windows app. | go test ./..., npm run build, pybridge tests, full bundle/Wails build |
 | 1. Reference map | Swift settings fields, protocol schema, mode rules, decider wording and Python control shapes read from the reference docs/source. | no code change to reference |
 | 2. Go settings and config | JSON settings store, first-launch creation, atomic saves, unknown-field tolerance, normalization; DPAPI secrets. | internal/settings, internal/secrets |
 | 3. Go modes and decider | dry-run/background/drive/guide policy, scripted-provider rule, Guide allow-list, pointer tolerance; local decider port with the reference risk/imperative/choice wording. | internal/modes, internal/decider |
@@ -144,10 +149,10 @@ These are honest gaps, not hidden defaults:
 - The Go planner loop runs up to 6 turns, passing turn, confirmed, feedback, notes and the reference tasks_summary (#id [state] title for non-done tasks, or none) to Python. Say-only turns become needs_input. step_done verification (0.5) and early_done (0.8) use the Go decider with the frame and matching accessibility app-state text. The repeat guard warns after two identical action turns and blocks a third as stuck. A live-mode click/double/el_press or Return with no visible change feeds back and refuses a following done. Change detection uses reference 96x60 grayscale thumbnails (threshold 1.5), changed-frame counting and captured-timestamp freshness (stale captures do not count).
 - Planner task bookkeeping handles task add (queued), task done and task activate. Client task.finish/task.dismiss, task.activate and memory.set are handled. App-specific notes and the local memory.json (12 tasks/preferences, cleaned, capped, Settings list + Clear Memory) reach the planner as context.
 - Inspect X Y W H is local: it clamps/crops/upscales the frame and sends the zoom to the next planner turn with reference wording. For clients advertising ax.query, inspect also queries focused AX elements and adds the innermost elements under the crop centre as AX at inspect ... center: ... feedback (approximate chain; not the macOS parent chain). Accessibility tables from ax.elements are accepted only for a bound target app, filtered/capped, rendered as element lines for the planner, and passed to the Rust parser so element commands resolve. Matching tables contribute app-state text to step_done.
-- Still not ported: Live mode, cloud speech-to-text, microphone selection, the external Dexter pointer server lane, self-update, and the macOS-style parent AX chain. A simple pointer lane and the visible drawing overlay are now implemented. Routine catalogs are validated; run NAME replays element-addressed press/focus/type steps against the current ax.elements table (waiting for a new frame after each live step) and hands off to the planner for plan steps, absent/ambiguous elements, stale tables or refused actions. Spoken replies use Windows SAPI (voice_on/system engine); the OpenAI cloud voice engine is not wired. Closing the window hides it to the tray; Open shortcut or tray Show brings it back. Hold-to-talk uses one Windows System.Speech dictation pass; microphone UID is not applied yet; the voice_language setting selects a matching installed recognizer culture when available (default fallback). The ONNX local speech runtime is bundled (about 180 MB), and Settings > Voice downloads model weights on demand from pinned Hugging Face revisions with SHA-256 verification into the user profile; no model weights are embedded. Whisper Small passed the WAV -> speech_transcribe bridge test. Local-model hold-to-talk still needs microphone capture wiring.
+- Still not ported: Live mode, the external Dexter pointer server lane, self-update, and the macOS-style parent AX chain. A simple pointer lane and the visible drawing overlay are now implemented. Routine catalogs are validated; run NAME replays element-addressed press/focus/type steps against the current ax.elements table (waiting for a new frame after each live step) and hands off to the planner for plan steps, absent/ambiguous elements, stale tables or refused actions. Closing the window hides it to the tray; Open shortcut or tray Show brings it back.
 - Drive via the Rust client is refused by its headless CLI (it has no consent UI); the Go modes and safety policy support Drive, and direct Go API tests cover them.
 - Background real window capture and input use the existing Rust client under Private mode; the in-process Demo frame is generated, not captured.
-- Open, optional Stop and Talk shortcuts are registered globally while the app runs and re-registered on settings save. Talk is a hold hotkey with both edges. Launch at login writes/removes the per-user Windows Run entry.
+- Open and optional Stop shortcuts are registered globally while the app runs and re-registered on settings save. Launch at login writes/removes the per-user Windows Run entry.
 - Phase 1 uses the original Rust gate/line crates only. Planning, provider streaming and context remain a Python bridge until ported to Rust.
 
 See [PARITY.md](PARITY.md) for the architecture checklist, evidence pointers and the honest gap list.

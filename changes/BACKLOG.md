@@ -8,12 +8,56 @@ Newest work goes first under **Done**. A useful entry says what was wrong, what 
 
 - [ ] Add the overlay interactions the reference has: hover close button, click to dismiss, window tracking, element tracking, and the confirm/stop controls.
 - [ ] Add the remaining Drop states: state glyphs, bubbles, reduced-motion support, and state-aware hold behaviour.
-- [ ] Work through the wider parity gaps in [desktop/PARITY.md](../desktop/PARITY.md): live mode, cloud speech-to-text, microphone selection, the Dexter pointer lane, self-update, and the macOS-style parent accessibility chain.
-- [ ] Wire `let_model_see_eddy`: the toggle is unused and Windows full-screen capture includes Eddy's own overlay windows (macOS excludes its own windows by default).
-- [ ] Use `frame.meta.changed_rect` in the Go planner's stale and small-change checks (the Windows client now sends it), and blank password-field pixels in Windows capture like macOS `SecureFieldMask`.
-- [ ] Bring the Linux client to the same capture behaviour: it still caps by width only at 1920 and does not change-gate.
+- [ ] Work through the wider parity gaps in [desktop/PARITY.md](../desktop/PARITY.md): live mode, the Dexter pointer lane, self-update, and the macOS-style parent accessibility chain.
+- [ ] Add a best-effort scan for unfocused password fields on Windows. The focused field is masked now; macOS also scans the front app's fields on a timer.
 
 ## Done
+
+### 2026-12-19: Speech removed from the Windows app
+
+**What changed.** Removed the Voice settings pane, the Voice/voice-model fields from settings and snapshot JSON, the Talk shortcut and hold-to-talk hotkey, Windows System.Speech input, SAPI spoken replies, speech model download/status/transcription, and the bridge speech ops. Deleted the speech-only Go files and tests, the bundled `eddy/audio` package, and ONNX Runtime, NumPy, onnx-asr and sympy from the embedded Python site-packages. The bundle builder installs only httpx now. Removed the Whisper Small downloads from `%USERPROFILE%\.eddy\models` and `.scratch\local-stt\models`. Updated the Windows docs and generated Wails models; onboarding no longer implies voice.
+
+**Why.** The user does not want speech input or spoken replies in Eddy.
+
+**Checks.** TODO
+
+**Still left.** The upstream macOS/Python reference and `src/eddy` speech code are unchanged (out of scope for the Windows app); named live mode remains unported.
+
+**Where to read.** [desktop/PARITY.md](../desktop/PARITY.md), [Windows README](../desktop/README.md), [Implicit state machines](../dev-docs/implicit-state-machines.md), [Python port audit](../dev-docs/python-port-audit.md).
+
+### 2026-12-19: MCP back on stdio; in-app HTTP server reverted
+
+**What changed.** Reverted the in-app MCP server and the Settings > General MCP card added earlier the same day. `eddy.exe mcp` is again the transport: it attaches to the running app through the loopback control channel, or starts a private headless App when no control channel answers. Removed `mcp_enabled`, `mcp_running` / `mcp_url` / `mcp_error`, `mcp.json`, the HTTP service and its tests, and restored the frontend and stdio-era docs. Rebuilt the executable. The DSH Eddy connector is back on its bundled `transport: stdio` definition and enabled.
+
+**Why.** Streamable HTTP adds a loopback HTTP round trip to every MCP call. The user chose stdio for speed and asked to revert the HTTP implementation.
+
+**Checks.** `go vet ./...`, `go test ./... -count=1`, `npm run build`, and `wails build -clean -nocolour` pass. Live check: after the rebuild port 8766 is closed, DSH starts `eddy.exe mcp` (stdio), and `eddy_tasks` answers through it. The HTTP-only `mcp_enabled` setting and `mcp.json` token file were removed.
+
+**Still left.** The old stdio tradeoff is back: with the desktop app closed, an enabled connector can start a private headless `eddy.exe mcp` that outlives the GUI. Disable the connector to stop that. The Doop Settings frame still shows the MCP server card from the previous design pass; it is not implemented.
+
+**Where to read.** [MCP and control](../dev-docs/mcp.md) and [runtime architecture](../dev-docs/architecture.md#startup-and-the-backend-lifecycle).
+
+### 2026-12-19: MCP helper no longer brings back the tray icon after Quit
+
+**What changed.** `eddy.exe mcp` now sets `App.headless` on its standalone fallback path. Headless startup still creates the overlay and backend, but `startHotkeysLocked` and `startTrayLocked` return early. This path runs when no desktop control channel answers.
+
+**Why.** With the desktop app closed, the DeepSeek Harness `eddy-mcp` connector launches `eddy.exe mcp`. That helper used to construct a full App and install the same Eddy tray icon and global hotkeys. Clicking Quit on that icon called Wails Quit without a Wails context, the connector respawned the helper, and the icon came back, which looked like the app had restarted. The helper is not the desktop app; the fix removes its window chrome. The connector still starts one headless helper by design; disable the `eddy-mcp` plugin to stop that too.
+
+**Checks.** `go test ./... -count=1` and `go vet ./...` pass. New `TestHeadlessModeSkipsTrayAndHotkeys` covers both guards; the rebuilt executable was checked with the connector respawning the helper.
+
+**Where to read.** [MCP and control](../dev-docs/mcp.md) and [runtime architecture](../dev-docs/architecture.md#startup-and-the-backend-lifecycle).
+
+### 2026-12-19: Finish the capture parity gaps: changed_rect, self-window, password field, Linux
+
+**What changed.** The Go planner now consumes `frame.meta.changed_rect`. The session stores the rect and the client's window count on the frame and `PlanFrame` carries them. After the planner text returns, `planTask` applies the Python planner's `_replan_watch` tests: a rect under 2% of the frame or an empty heartbeat rect is small and ignored, areas already seen changing on their own are remembered (16, margin 8 px), and any other new frame asks the decider's `needs_replan` question. At p >= 0.6 the script is dropped and the loop re-plans from the new screenshot with the reference feedback. The bridge call is not streamed, so this check runs when it returns, not while the model writes. `let_model_see_eddy` now works: `ownwindows_windows.go` gives every top-level window of this process `WDA_EXCLUDEFROMCAPTURE` when the setting is off and clears the affinity when it is on; `startBackendLocked` applies it and the setting is backend-relevant. Windows password fields: `win/secure.rs` asks UI Automation for the focused element and, when `IsPassword` is true, takes only its bounding rectangle; `frame::mask_screen_rect` blacks that screen rect (2 px pad, clipped, scaled) out of the frame before JPEG encoding. The shared `eddy_client_core::gate::ChangeGate` moved out of the Windows crate; Linux X11 and Portal now use it too, their `Canvas::fit` caps the longer edge at 1280 (box filter, aspect kept; the `--max-width` flag name stays), and they poll at 250 ms with the 1 s heartbeat and send `changed_rect`. `clients/README.md` and both developer docs are updated.
+
+**Why.** These were the four gaps listed as found-but-not-fixed in the entry above: the new changed rect went nowhere, the self-view toggle was dead, password pixels were not masked, and Linux still had the old width-only uncapped-by-height, un-gated capture.
+
+**Checks.** `cargo check --workspace --all-targets --locked`, `cargo test -p eddy-client-core -p eddy-windows -p eddy-linux --locked`, `go vet ./...`, `go test ./... -count=1`, `go test -race ./internal/server ./internal/overlay -count=1` and the clean Wails build pass. New tests: Go changed-rect storage, small-change/exact-2% and window/size cases, already-changing areas; a real top-level window's display affinity; `mask_screen_rect` scaling, padding and clipping; the shared gate and the Linux 1280 long-edge sizes.
+
+**Still left.** Windows masks only the focused password field; the macOS best-effort scan for other fields is not ported. The stale-plan check runs after the planner call returns (the Go bridge is not streamed), so a late frame is caught before commands run, not mid-stream. `WDA_EXCLUDEFROMCAPTURE` needs Windows 10 2004 or later.
+
+**Where to read.** [Architecture](../dev-docs/architecture.md#wire-protocol-frames-and-coordinates), [request and planner flow](../dev-docs/request-flow.md), and the Linux section of [clients/README.md](../clients/README.md#linux-client).
 
 ### 2026-12-19: Windows frames at 1280 px, change-gated with a heartbeat
 
@@ -23,7 +67,7 @@ Newest work goes first under **Done**. A useful entry says what was wrong, what 
 
 **Checks.** `cargo check --workspace --all-targets --locked`, `cargo test -p eddy-client-core -p eddy-windows --lib --locked`, `cargo test -p eddy-client-core --test session_fake --locked`, `go test ./... -count=1`, `go vet ./...`, `go test -race ./internal/server ./internal/overlay -count=1`, and `git diff --check` pass. New tests cover the grid/luma sampling, threshold and accumulation, changed-rect scaling, the 1 s heartbeat, the new default thresholds, and a `None` grab sending nothing while keeping the sequence.
 
-**Found but not fixed.** The Go planner ignores `frame.meta.changed_rect` (the Python planner's `_small_change` and `_already_changing` have no Go counterpart). `let_model_see_eddy` is a settings toggle with no Go use, and Windows full-screen capture includes Eddy's own overlay windows (macOS excludes its own windows by default). Windows capture does not blank password-field pixels the way macOS `SecureFieldMask` does; UIA still never reads their values. The Linux client still caps by width only at 1920 and does not change-gate.
+**Found at the time; all four were fixed the same day in the follow-up entry above (only the focused-field-only password limit remains open).** The Go planner ignored `frame.meta.changed_rect` (the Python planner's `_small_change` and `_already_changing` had no Go counterpart). `let_model_see_eddy` was a settings toggle with no Go use, and Windows full-screen capture included Eddy's own overlay windows (macOS excludes its own windows by default). Windows capture did not blank password-field pixels the way macOS `SecureFieldMask` does; UIA still never reads their values. The Linux client capped by width only at 1920 and did not change-gate.
 
 **Where to read.** [Architecture](../dev-docs/architecture.md#wire-protocol-frames-and-coordinates) and [request and planner flow](../dev-docs/request-flow.md).
 

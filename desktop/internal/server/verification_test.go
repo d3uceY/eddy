@@ -502,38 +502,3 @@ func TestPlannerTaskActivateMarksExistingTaskActive(t *testing.T) {
 		t.Fatalf("after task activate: %+v", ts)
 	}
 }
-func TestOnSayCallbackSeesSayText(t *testing.T) {
-	got := make(chan string, 2)
-	s := startTestServer(t, Config{Provider: "fake:demo", Decider: "local", OnSay: func(text string) {
-		select {
-		case got <- text:
-		default:
-		}
-	}, Planner: func(ctx context.Context, q PlanRequest) (string, string, error) {
-		return "say \"hello aloud\"\ndone \"ok\"\n", "pixels", nil
-	}})
-	defer s.Close()
-	c := dial(t, s)
-	handshake(t, c, baseSession())
-	writeEnv(t, c, protocol.InputTextAppend, protocol.InputTextAppendData{Text: "speak"})
-	for {
-		e := readEnv(t, c)
-		if e.Type == protocol.TaskUpdated {
-			d, _ := protocol.DecodeData[protocol.Task](e.Data)
-			if d.State == "done" {
-				break
-			}
-		}
-		if e.Type == protocol.Error {
-			t.Fatalf("error: %s", e.Data)
-		}
-	}
-	select {
-	case text := <-got:
-		if text != "hello aloud" {
-			t.Fatalf("OnSay = %q", text)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("OnSay was not called")
-	}
-}
