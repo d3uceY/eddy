@@ -417,14 +417,7 @@ type RoutinesSetData struct {
 }
 
 // Pointer helpers for optional protocol fields.
-func Str(s string) *string   { return &s }
-func Bool(b bool) *bool      { return &b }
-func Flt(f float64) *float64 { return &f }
-
-// LooksLikePath keeps net/url-free URL validation out of this package's users.
-func ValidModeName(s string) bool {
-	return s == "dry-run" || s == "background" || s == "drive" || s == "guide"
-}
+func Str(s string) *string { return &s }
 
 // NormalizeEventName trims accidental whitespace without accepting unknown names.
 func NormalizeEventName(s string) string { s = strings.TrimSpace(s); return s }

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gorilla/websocket"
 	"github.com/d3uceY/eddy/desktop/internal/protocol"
+	"github.com/gorilla/websocket"
 )
 
 func TestInspectQueriesAXAndAddsFocusedFeedback(t *testing.T) {

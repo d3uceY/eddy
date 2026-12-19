@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"bytes"
-	"github.com/gorilla/websocket"
 	"github.com/d3uceY/eddy/desktop/internal/brainrpc"
 	"github.com/d3uceY/eddy/desktop/internal/protocol"
+	"github.com/gorilla/websocket"
 )
 
 func TestCropInspectClampsAndUpscales(t *testing.T) {

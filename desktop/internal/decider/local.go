@@ -55,10 +55,6 @@ type Decider interface {
 }
 
 // Standard question builders: wording stays identical to decide/base.py.
-func AddressedToAgent() Question {
-	return Question{Name: "addressed_to_agent", Kind: Predicate, Instructions: "Is this transcript chunk a request or instruction addressed to the computer assistant (as opposed to background talk, a phone call, or the user talking to someone else)?"}
-}
-
 func Target(options []string) Question {
 	return Question{Name: "target", Kind: Choice, Instructions: "The user referred to something on screen (for example 'this' or 'that'). Which candidate element do they most likely mean?", Options: options}
 }
@@ -73,10 +69,6 @@ func Risk(levels int) Question {
 	}
 	l := levels
 	return Question{Name: "risk", Kind: Score, Instructions: "Is executing this computer action right now irreversible and high-risk? High only for: sending a message, email or post (pressing Send, or Return in a message box), deleting files or data, purchases and payments, entering a password or other credentials. Everything else is low, even when it changes something: opening, navigating, scrolling, typing into ordinary fields, editing a draft, saving, closing or quitting an app, dragging, copying, pasting.", Levels: &l}
-}
-
-func NeedsReplan() Question {
-	return Question{Name: "needs_replan", Kind: Predicate, Instructions: "Given the latest screenshot and the plan in the text, is the plan stale (the screen changed in a way that makes the remaining steps wrong, e.g. a dialog, error, login wall or a different app appeared)?"}
 }
 
 // ---- local heuristic: a direct port of decide/local.py ----

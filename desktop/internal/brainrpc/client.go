@@ -295,15 +295,6 @@ func (c *Client) Feed(ctx context.Context, handle, chunk string) (StreamChunk, e
 	err = json.Unmarshal(raw, &v)
 	return v, err
 }
-func (c *Client) FlushStream(ctx context.Context, handle string) (StreamChunk, error) {
-	raw, err := c.call(ctx, "stream_flush", map[string]any{"handle": handle})
-	if err != nil {
-		return StreamChunk{}, err
-	}
-	var v StreamChunk
-	err = json.Unmarshal(raw, &v)
-	return v, err
-}
 func (c *Client) DropStream(ctx context.Context, handle string) error {
 	_, err := c.call(ctx, "stream_drop", map[string]any{"handle": handle})
 	return err

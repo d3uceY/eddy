@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/d3uceY/eddy/desktop/internal/protocol"
+	"github.com/gorilla/websocket"
 )
 
 func TestFrameChangeCountTracksChangedFrames(t *testing.T) {

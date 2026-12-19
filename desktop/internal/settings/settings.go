@@ -42,7 +42,7 @@ type Settings struct {
 	ShowBuddy            bool                `json:"show_buddy"`
 	FollowCursor         bool                `json:"follow_cursor"`
 	Speed                float64             `json:"speed"`
-	LetModelSeeEddy  bool                `json:"let_model_see_eddy"`
+	LetModelSeeEddy      bool                `json:"let_model_see_eddy"`
 	DrawingOn            bool                `json:"drawing_on"`
 	DrawingsVisible      bool                `json:"drawings_visible"`
 	CursorSpeed          string              `json:"cursor_speed"`

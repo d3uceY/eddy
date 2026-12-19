@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/d3uceY/eddy/desktop/internal/decider"
 	"github.com/d3uceY/eddy/desktop/internal/protocol"
+	"github.com/gorilla/websocket"
 )
 
 func sampleAXElements() protocol.AXElementsData {
