@@ -22,3 +22,6 @@ dist/
 !desktop/frontend/dist/
 !desktop/frontend/dist/**
 desktop/build/bin/
+# A literal %SystemDrive% folder appears when a script doesn't expand it
+# (Windows build caches landed under desktop/%SystemDrive%/ProgramData).
+%SystemDrive%/
